@@ -120,6 +120,15 @@ window.actualizarBadgeSupabaseUI = function(estado, mensaje) {
 
 // Mapeos de modelo: Local JS <-> Supabase DB
 window.modelToSupabaseContenedor = function(c) {
+    const cleanHistorial = Array.isArray(c.historial)
+        ? c.historial.filter(item => !(item && typeof item === 'object' && (item._meta === 'checklist_remito' || item._meta === 'notas_bitacora')))
+        : [];
+    if (Array.isArray(c.checklistRemito)) {
+        cleanHistorial.push({ _meta: 'checklist_remito', items: c.checklistRemito });
+    }
+    if (Array.isArray(c.notas) && c.notas.length > 0) {
+        cleanHistorial.push({ _meta: 'notas_bitacora', items: c.notas });
+    }
     return {
         code: c.code,
         proveedor: c.proveedor || 'ACOSTA SERVICIOS SRL',
@@ -137,7 +146,7 @@ window.modelToSupabaseContenedor = function(c) {
         obs_entrega: c.obsEntrega || '',
         obs_retiro: c.obsRetiro || '',
         tareas: Array.isArray(c.tareas) ? c.tareas : [],
-        historial: Array.isArray(c.historial) ? c.historial : [],
+        historial: cleanHistorial,
         traslado: c.traslado || 'no',
         traslado_monto: c.trasladoMonto || '',
         traslado_horas: c.trasladoHoras || '',
@@ -146,6 +155,10 @@ window.modelToSupabaseContenedor = function(c) {
 };
 
 window.supabaseToModelContenedor = function(row) {
+    const rawHistorial = Array.isArray(row.historial) ? row.historial : [];
+    const checklistMeta = rawHistorial.find(item => item && typeof item === 'object' && item._meta === 'checklist_remito');
+    const notasMeta = rawHistorial.find(item => item && typeof item === 'object' && item._meta === 'notas_bitacora');
+    const cleanHistorial = rawHistorial.filter(item => !(item && typeof item === 'object' && (item._meta === 'checklist_remito' || item._meta === 'notas_bitacora')));
     return {
         id: row.id,
         code: row.code,
@@ -164,7 +177,9 @@ window.supabaseToModelContenedor = function(row) {
         obsEntrega: row.obs_entrega || '',
         obsRetiro: row.obs_retiro || '',
         tareas: Array.isArray(row.tareas) ? row.tareas : [],
-        historial: Array.isArray(row.historial) ? row.historial : [],
+        historial: cleanHistorial,
+        checklistRemito: (checklistMeta && Array.isArray(checklistMeta.items)) ? checklistMeta.items : null,
+        notas: (notasMeta && Array.isArray(notasMeta.items)) ? notasMeta.items : [],
         traslado: row.traslado || 'no',
         trasladoMonto: row.traslado_monto || '',
         trasladoHoras: row.traslado_horas || ''
@@ -366,12 +381,14 @@ window.guardarEventoEnSupabase = async function(ev) {
 
 // Helper para refrescar todas las vistas y mapas tras cambios desde Supabase
 window.refrescarTodasLasVistasContenedores = function() {
-    // Si hay una ficha abierta de un contenedor que fue eliminado en Supabase, cerrarla
+    // Si hay una ficha abierta, cerrarla si se eliminó o refrescar su bitácora si sigue existiendo
     if (appData.currentFocusedCode) {
-        const existe = (appData.contenedores || []).some(x => x.code === appData.currentFocusedCode);
-        if (!existe) {
+        const focusedCont = (appData.contenedores || []).find(x => x.code === appData.currentFocusedCode);
+        if (!focusedCont) {
             appData.currentFocusedCode = null;
             try { cerrarModales(); } catch(e) {}
+        } else {
+            try { renderNotasContenedor(focusedCont); } catch(e) {}
         }
     }
     try { renderHeaderStats(); } catch(e) {}
@@ -2726,13 +2743,26 @@ window.renderNotasContenedor = function(c) {
     }
     container.innerHTML = notas.map(n => `
         <div class="nota-item-row">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 3px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 3px; gap: 8px;">
                 <strong style="color: #38bdf8; font-size: 12px;"><i class="far fa-user"></i> ${n.autor || 'Operador'}</strong>
-                <span style="color: #64748b; font-size: 11px;">${n.fecha || ''}</span>
+                <div style="display: flex; align-items: center; gap: 8px;">
+                    <span style="color: #64748b; font-size: 11px;">${n.fecha || ''}</span>
+                    <button type="button" onclick="eliminarNotaContenedor('${c.code}', '${n.id || ''}')" title="Eliminar nota" style="background: transparent; border: none; color: #f43f5e; cursor: pointer; font-size: 11px; padding: 0 3px;">✕</button>
+                </div>
             </div>
             <div style="color: #f1f5f9; font-size: 12.5px; line-height: 1.35;">${n.texto}</div>
         </div>
     `).join('');
+};
+
+window.eliminarNotaContenedor = function(code, notaId) {
+    const c = (appData.contenedores || []).find(x => x.code === code);
+    if (!c || !Array.isArray(c.notas)) return;
+    if (!confirm("¿Eliminar esta nota de la bitácora?")) return;
+    c.notas = c.notas.filter(n => String(n.id || '') !== String(notaId));
+    saveData(c);
+    renderNotasContenedor(c);
+    showToast("Nota eliminada de la bitácora.", "info");
 };
 
 window.agregarNotaContenedor = function(code) {
@@ -3442,7 +3472,7 @@ function renderDashboardTable() {
                     <button class="btn btn-primary btn-sm" onclick="imprimirRemitoPorCodigo('${c.code}', '${c.estado === 'alquilado' ? 'entrega' : 'entrega'}')" title="Imprimir Remito Oficial">
                         <i class="fas fa-file-invoice"></i> Remito
                     </button>
-                    ${c.estado === 'empresa' ? `
+                    ${c.estado === 'empresa' && (!Array.isArray(c.tareas) || c.tareas.length === 0) ? `
                         <button class="btn btn-warning btn-sm" onclick="abrirModalAlquiler('${c.code}')" title="Asignar Alquiler">
                             <i class="fas fa-handshake"></i> Alquilar
                         </button>
@@ -3539,11 +3569,11 @@ window.filterAndGoFlotaByTipo = function(tipo) {
 };
 
 window.abrirModalAsignarAlquilerDashboard = function() {
-    const libre = (appData.contenedores || []).find(c => c.estado === 'empresa');
+    const libre = (appData.contenedores || []).find(c => c.estado === 'empresa' && (!Array.isArray(c.tareas) || c.tareas.length === 0));
     if (libre) {
         abrirModalAlquiler(libre.code);
     } else {
-        showToast("No hay contenedores disponibles en base para alquilar.", "warning");
+        showToast("No hay contenedores disponibles en base para alquilar. Debe liberar uno alquilado o finalizar su mantenimiento primero.", "warning");
         switchView('flota');
     }
 };
@@ -3819,26 +3849,29 @@ window.renderAlquileresTable = function() {
         }
 
         const p = window.obtenerPermisosUsuario ? window.obtenerPermisosUsuario() : { puedeEditarAlquileres: true };
+        const tieneTareasPendientes = Array.isArray(c.tareas) && c.tareas.length > 0;
         let botonesAccionAlquiler = '';
         if (p.puedeEditarAlquileres) {
             botonesAccionAlquiler += `<button class="btn btn-warning btn-sm" onclick="abrirModalProrroga('${c.code}')" title="Prorrogar fecha de retiro">⏳ Prórroga</button>`;
-            botonesAccionAlquiler += `<button class="btn btn-success btn-sm" onclick="abrirModalDevolucion('${c.code}')" title="Registrar devolución a base">📦 Devolución</button>`;
+            if (!(c.estado === 'reparacion' && tieneTareasPendientes)) {
+                botonesAccionAlquiler += `<button class="btn btn-success btn-sm" onclick="abrirModalDevolucion('${c.code}')" title="Registrar devolución a base">📦 Devolución</button>`;
+            }
         }
         botonesAccionAlquiler += `<button class="btn btn-primary btn-sm" onclick="imprimirRemitoPorCodigo('${c.code}', 'entrega')" title="Descargar Remito">📄 Remito</button>`;
 
         return `
         <tr>
-            <td style="font-family: monospace; font-weight: 800; color: #38bdf8; cursor: pointer;" onclick="abrirModalFicha('${c.code}')">${c.code}</td>
-            <td><strong>${c.tipo}</strong> (${c.medida})</td>
-            <td>${renderBadgeProveedor(c)}</td>
-            <td><strong style="color: #ffffff;">${c.cliente || '-'}</strong></td>
-            <td>${c.ubicacion || '-'}</td>
-            <td>${renderBadgeTraslado(c)}</td>
-            <td><span style="font-family: monospace;">${c.entrega || '-'}</span></td>
-            <td><span style="font-family: monospace; font-weight: bold;">${c.retiro || '-'}</span></td>
-            <td>${vencimientoBadge}</td>
-            <td>
-                <div style="display: flex; gap: 4px;">
+            <td style="font-family: monospace; font-weight: 800; color: #38bdf8; cursor: pointer; white-space: nowrap;" onclick="abrirModalFicha('${c.code}')">${c.code}</td>
+            <td style="white-space: nowrap;"><strong>${c.tipo}</strong> (${c.medida})</td>
+            <td style="white-space: nowrap;">${renderBadgeProveedor(c)}</td>
+            <td style="white-space: nowrap;"><strong style="color: #ffffff;">${c.cliente || '-'}</strong></td>
+            <td style="white-space: nowrap;">${c.ubicacion || '-'}</td>
+            <td style="white-space: nowrap;">${renderBadgeTraslado(c)}</td>
+            <td style="white-space: nowrap;"><span style="font-family: monospace;">${c.entrega || '-'}</span></td>
+            <td style="white-space: nowrap;"><span style="font-family: monospace; font-weight: bold;">${c.retiro || '-'}</span></td>
+            <td style="white-space: nowrap;">${vencimientoBadge}</td>
+            <td style="white-space: nowrap;">
+                <div style="display: flex; gap: 4px; flex-wrap: nowrap; align-items: center;">
                     ${botonesAccionAlquiler}
                 </div>
             </td>
@@ -4148,6 +4181,13 @@ window.marcarEntradaSeguimiento = function(movId) {
     const mov = (appData.seguimientoMovimientos || []).find(x => x.id === movId);
     if (!mov) return;
 
+    const contCheck = (appData.contenedores || []).find(x => x.code === mov.code);
+    const tareasPend = contCheck && Array.isArray(contCheck.tareas) ? contCheck.tareas.length : 0;
+    if (contCheck && contCheck.estado === 'reparacion' && tareasPend > 0) {
+        showToast(`⛔ No se puede devolver ${mov.code} a base: está en mantenimiento con ${tareasPend} tarea(s) pendiente(s).`, "error");
+        return;
+    }
+
     if (confirm(`¿Confirma el reingreso y recepción del contenedor ${mov.code} a Base Operativa Timbúes?\nCliente: ${mov.cliente || '-'}\nObra: ${mov.destino || '-'}`)) {
         const hoy = new Date().toISOString().split('T')[0];
         const hora = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -4326,6 +4366,23 @@ window.guardarNuevoMovimientoForm = function(e) {
     }
 
     const cont = (appData.contenedores || []).find(x => x.code === code);
+    const tareasPendCont = cont && Array.isArray(cont.tareas) ? cont.tareas.length : 0;
+
+    if (tipoMov === 'salida' && cont) {
+        if (cont.estado === 'alquilado') {
+            showToast(`⛔ El contenedor ${code} ya está alquilado (${cont.cliente || 'en obra'}). Debe liberarlo antes de registrar otra salida.`, "error");
+            return;
+        }
+        if (cont.estado === 'reparacion' || tareasPendCont > 0) {
+            showToast(`⛔ El contenedor ${code} está en mantenimiento o tiene ${tareasPendCont} tarea(s) pendiente(s) y no puede salir a obra.`, "error");
+            return;
+        }
+    }
+    if (tipoMov === 'entrada' && cont && cont.estado === 'reparacion' && tareasPendCont > 0) {
+        showToast(`⛔ No se puede devolver ${code} a base mientras esté en mantenimiento con ${tareasPendCont} tarea(s) pendiente(s).`, "error");
+        return;
+    }
+
     const ahora = new Date();
 
     const nuevoMov = {
@@ -4425,7 +4482,9 @@ window.renderMantenimientoBoard = function() {
     if (!cont) return;
 
     const p = window.obtenerPermisosUsuario ? window.obtenerPermisosUsuario() : { puedeEditarTaller: true };
-    const listConTareas = (appData.contenedores || []).filter(x => Array.isArray(x.tareas) && x.tareas.length > 0);
+    const listConTareas = (appData.contenedores || []).filter(x =>
+        x.estado === 'reparacion' || (Array.isArray(x.tareas) && x.tareas.length > 0)
+    );
 
     if (listConTareas.length === 0) {
         cont.innerHTML = `<div style="grid-column: 1/-1; text-align: center; padding: 40px; color: #10b981;">
@@ -4435,7 +4494,10 @@ window.renderMantenimientoBoard = function() {
         return;
     }
 
-    cont.innerHTML = listConTareas.map(c => `
+    cont.innerHTML = listConTareas.map(c => {
+        const tareasArr = Array.isArray(c.tareas) ? c.tareas : [];
+        const tienePendientes = tareasArr.length > 0;
+        return `
         <div class="glass-card" style="border-left: 4px solid ${c.estado === 'reparacion' ? '#f43f5e' : '#f59e0b'};">
             <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 8px;">
                 <div>
@@ -4452,22 +4514,27 @@ window.renderMantenimientoBoard = function() {
                 📍 ${c.ubicacion || 'Base Operativa Timbúes'} • ${c.cliente || 'En base'}
             </div>
             <div style="display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px;">
-                ${c.tareas.map((t, idx) => `
+                ${tienePendientes ? tareasArr.map((t, idx) => `
                     <div style="display: flex; justify-content: space-between; align-items: center; background: rgba(0,0,0,0.25); padding: 5px 8px; border-radius: 4px; font-size: 11.5px;">
                         <span>🔧 ${t}</span>
                         ${p.puedeEditarTaller ? 
                             `<button type="button" class="btn btn-success btn-sm" onclick="solicitarConfirmacionTarea('${c.code}', ${idx})" title="Marcar como completada">✓ Listo</button>` : 
                             `<span style="font-size: 11px; color: #f59e0b; font-weight: 600;">Pendiente</span>`}
                     </div>
-                `).join('')}
+                `).join('') : `<div style="font-size: 11.5px; color: #10b981; background: rgba(16,185,129,0.1); padding: 6px 8px; border-radius: 4px;">✓ Sin tareas pendientes — listo para volver a Base</div>`}
             </div>
             ${p.puedeEditarTaller ? `
-            <div style="display: flex; justify-content: flex-end; gap: 6px;">
-                <button class="btn btn-secondary btn-sm" onclick="abrirModalMantenimiento('${c.code}')">+ Agregar Tarea</button>
-                <button class="btn btn-primary btn-sm" onclick="solicitarConfirmacionMoverABase('${c.code}')">Mover a Base</button>
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap;">
+                ${tienePendientes ? `
+                    <span style="font-size: 11px; color: #fca5a5;"><i class="fas fa-lock"></i> Finalice las ${tareasArr.length} tarea(s) para devolver a base</span>
+                ` : `<span></span>`}
+                <div style="display: flex; gap: 6px; margin-left: auto;">
+                    <button class="btn btn-secondary btn-sm" onclick="abrirModalMantenimiento('${c.code}')">+ Agregar Tarea</button>
+                    ${!tienePendientes ? `<button class="btn btn-primary btn-sm" onclick="solicitarConfirmacionMoverABase('${c.code}')">Mover a Base</button>` : ''}
+                </div>
             </div>` : ''}
         </div>
-    `).join('');
+    `;}).join('');
 };
 
 // Confirmación previa para tareas de taller / mantenimiento
@@ -4525,6 +4592,13 @@ window.solicitarConfirmacionMoverABase = function(code) {
     const cont = (appData.contenedores || []).find(x => x.code === code);
     if (!cont) return;
 
+    // Regla de negocio: si está en mantenimiento con tareas pendientes, NO se puede devolver a base
+    const pendientes = Array.isArray(cont.tareas) ? cont.tareas.length : 0;
+    if (pendientes > 0) {
+        showToast(`⛔ No se puede devolver ${code} a base: tiene ${pendientes} tarea(s) de mantenimiento pendiente(s).`, "error");
+        return;
+    }
+
     const modal = document.getElementById('modal-confirmar-tarea');
     const textoEl = document.getElementById('modal-confirmar-tarea-texto');
     const alertaEl = document.getElementById('modal-confirmar-tarea-alerta');
@@ -4542,11 +4616,7 @@ window.solicitarConfirmacionMoverABase = function(code) {
     }
 
     if (alertaEl) {
-        const hasTasks = (cont.tareas && cont.tareas.length > 0);
-        alertaEl.style.display = hasTasks ? 'block' : 'none';
-        if (hasTasks) {
-            alertaEl.innerHTML = `<i class="fas fa-exclamation-triangle"></i> La unidad aún tiene <strong>${cont.tareas.length}</strong> tarea(s) pendiente(s). Al moverla a base continuará disponible para alquiler.`;
-        }
+        alertaEl.style.display = 'none';
     }
 
     if (btnConfirm) {
@@ -4557,6 +4627,31 @@ window.solicitarConfirmacionMoverABase = function(code) {
     }
 
     modal.style.display = 'flex';
+};
+
+window.cambiarEstadoDirecto = function(code, nuevoEstado) {
+    const cont = (appData.contenedores || []).find(x => x.code === code);
+    if (!cont) return;
+
+    const pendientes = Array.isArray(cont.tareas) ? cont.tareas.length : 0;
+    if (nuevoEstado === 'empresa' && cont.estado === 'reparacion' && pendientes > 0) {
+        showToast(`⛔ No se puede devolver ${code} a base: tiene ${pendientes} tarea(s) de mantenimiento pendiente(s).`, "error");
+        return;
+    }
+
+    cont.estado = nuevoEstado;
+    if (nuevoEstado === 'empresa') {
+        cont.cliente = '';
+        cont.ubicacion = appData.settings.deposito_principal || 'Base Operativa — Timbúes';
+        const baseCoords = window.obtenerCoordenadasPorUbicacion ? window.obtenerCoordenadasPorUbicacion(cont.ubicacion) : { lat: -32.6642, lng: -60.7932 };
+        cont.lat = baseCoords.lat;
+        cont.lng = baseCoords.lng;
+        cont.retiro = '';
+    }
+    saveData(cont);
+    window.refrescarTodasLasVistasContenedores();
+    showToast(`✓ Contenedor ${code} movido a Disponible en Base.`, "success");
+    try { sendLiveSignal({ type: 'DATA_UPDATE' }); } catch(e) {}
 };
 
 window.cerrarModalConfirmarTarea = function() {
@@ -4932,7 +5027,7 @@ function populateMarkers(layerGroup, isMini) {
                     </div>
                     <div style="display: flex; gap: 4px; margin-top: 6px;">
                         <button onclick="abrirModalFicha('${c.code}')" style="padding: 3px 8px; background: #38bdf8; color: #0f172a; border: none; border-radius: 4px; font-size: 10.5px; font-weight: bold; cursor: pointer;">👁️ Ficha</button>
-                        ${c.estado === 'empresa' ? `
+                        ${c.estado === 'empresa' && (!Array.isArray(c.tareas) || c.tareas.length === 0) ? `
                             <button onclick="abrirModalAlquiler('${c.code}')" style="padding: 3px 8px; background: #10b981; color: white; border: none; border-radius: 4px; font-size: 10.5px; font-weight: bold; cursor: pointer;">🚚 Alquilar</button>
                         ` : `
                             <button onclick="imprimirRemitoPorCodigo('${c.code}', 'entrega')" style="padding: 3px 8px; background: #00529F; color: white; border: none; border-radius: 4px; font-size: 10.5px; cursor: pointer;">📄 Remito</button>
@@ -5264,6 +5359,7 @@ window.abrirModalNuevoContenedor = function() {
     if (horasEl) horasEl.value = '';
     window.onTrasladoChange('no');
 
+    cerrarModales();
     modal.style.display = 'flex';
     window.initFormMap(-32.6642, -60.7932);
 };
@@ -5290,15 +5386,19 @@ window.abrirModalEditarContenedor = function(code) {
 
     const estadoEl = document.getElementById('form-cont-estado');
     if (estadoEl) {
+        const pendientesMant = (cont.estado === 'reparacion' && Array.isArray(cont.tareas) && cont.tareas.length > 0) ? cont.tareas.length : 0;
+        const baseOption = pendientesMant > 0
+            ? `<option value="empresa" disabled>En Base (Bloqueado: ${pendientesMant} tarea(s) pendientes)</option>`
+            : `<option value="empresa" ${cont.estado === 'empresa' ? 'selected' : ''}>En Base (Disponible)</option>`;
         if (!['empresa', 'reparacion'].includes(cont.estado)) {
             estadoEl.innerHTML = `
-                <option value="empresa">En Base (Disponible)</option>
+                ${baseOption}
                 <option value="reparacion">En Taller / Mantenimiento</option>
                 <option value="${cont.estado}" selected>${cont.estado.toUpperCase()}</option>
             `;
         } else {
             estadoEl.innerHTML = `
-                <option value="empresa" ${cont.estado === 'empresa' ? 'selected' : ''}>En Base (Disponible)</option>
+                ${baseOption}
                 <option value="reparacion" ${cont.estado === 'reparacion' ? 'selected' : ''}>En Taller / Mantenimiento</option>
             `;
         }
@@ -5320,6 +5420,7 @@ window.abrirModalEditarContenedor = function(code) {
     if (horasEl) horasEl.value = cont.trasladoHoras || '';
     window.onTrasladoChange(isTraslado ? 'si' : 'no');
 
+    cerrarModales();
     modal.style.display = 'flex';
     const initLat = (cont.lat && !isNaN(cont.lat)) ? cont.lat : -32.6642;
     const initLng = (cont.lng && !isNaN(cont.lng)) ? cont.lng : -60.7932;
@@ -5346,6 +5447,13 @@ window.guardarContenedorForm = function(e) {
     );
     const isNew = !cont;
 
+    const nuevoEstado = document.getElementById('form-cont-estado').value;
+    const tareasPendientes = !isNew && Array.isArray(cont.tareas) ? cont.tareas.length : 0;
+    if (!isNew && cont.estado === 'reparacion' && nuevoEstado !== 'reparacion' && tareasPendientes > 0) {
+        showToast(`⛔ No se puede devolver ${cont.code} a base mientras tenga ${tareasPendientes} tarea(s) de mantenimiento pendiente(s).`, "error");
+        return;
+    }
+
     if (isNew) {
         cont = { code, tareas: [], historial: [] };
         appData.contenedores.push(cont);
@@ -5354,7 +5462,7 @@ window.guardarContenedorForm = function(e) {
     cont.code = code; // Normalizar código
     cont.tipo = document.getElementById('form-cont-tipo').value;
     cont.medida = document.getElementById('form-cont-medida').value;
-    cont.estado = document.getElementById('form-cont-estado').value;
+    cont.estado = nuevoEstado;
     
     const provEl = document.getElementById('form-cont-proveedor');
     if (provEl) cont.proveedor = provEl.value;
@@ -5519,6 +5627,7 @@ window.abrirModalProrroga = function(code) {
     document.getElementById('prorroga-actual').value = c.retiro || '';
     document.getElementById('prorroga-nueva').value = '';
 
+    cerrarModales();
     modal.style.display = 'flex';
 };
 
@@ -5559,6 +5668,12 @@ window.abrirModalDevolucion = function(code) {
     }
     const c = appData.contenedores.find(x => x.code === code);
     if (!c) return;
+
+    const tareasPend = Array.isArray(c.tareas) ? c.tareas.length : 0;
+    if (c.estado === 'reparacion' && tareasPend > 0) {
+        showToast(`⛔ No se puede devolver ${c.code} a base: está en mantenimiento con ${tareasPend} tarea(s) pendiente(s).`, "error");
+        return;
+    }
 
     if (confirm(`¿Confirma el retiro y recepción del contenedor ${c.code} de la obra ${c.ubicacion || ''} hacia la Base Operativa Timbúes?`)) {
         const obraAnterior = c.ubicacion || '';
@@ -5658,6 +5773,7 @@ window.abrirModalMantenimiento = function(code) {
         }
     }
 
+    cerrarModales();
     modal.style.display = 'flex';
 };
 
@@ -5774,17 +5890,45 @@ window.abrirModalAlquiler = function(preselectedCode) {
     const obsEl = document.getElementById('alquiler-form-obs');
 
     const list = appData.contenedores || [];
+
+    // Validar si se intentó alquilar un contenedor puntual que ya está alquilado o en taller
+    if (preselectedCode) {
+        const pre = list.find(x => x.code === preselectedCode);
+        if (pre) {
+            if (pre.estado === 'alquilado') {
+                showToast(`⛔ El contenedor ${pre.code} ya está alquilado (${pre.cliente || 'en obra'}). Debe liberarlo (registrar devolución) antes de volver a alquilarlo.`, "error");
+                return;
+            }
+            const pend = Array.isArray(pre.tareas) ? pre.tareas.length : 0;
+            if (pre.estado === 'reparacion' || pend > 0) {
+                showToast(`⛔ El contenedor ${pre.code} está en mantenimiento / con ${pend} tarea(s) pendiente(s). Debe finalizarlas antes de alquilarlo.`, "error");
+                return;
+            }
+        }
+    }
+
+    // Solo mostrar contenedores disponibles para alquilar (nunca los que ya están alquilados o en mantenimiento/con tareas pendientes)
+    const disponibles = list.filter(c =>
+        (c.estado === 'empresa' || c.estado === 'reservado') &&
+        (!Array.isArray(c.tareas) || c.tareas.length === 0)
+    );
+
+    if (disponibles.length === 0) {
+        showToast("No hay contenedores disponibles para alquilar. Si están alquilados, primero debe liberarlos (registrar devolución).", "warning");
+        return;
+    }
+
     if (selectEl) {
-        selectEl.innerHTML = list.map(c => {
-            const tag = c.estado === 'empresa' ? '✓ DISPONIBLE EN BASE' : (c.estado === 'alquilado' ? '• ALQUILADO' : ('• ' + c.estado.toUpperCase()));
+        selectEl.innerHTML = disponibles.map(c => {
+            const tag = c.estado === 'empresa' ? '✓ DISPONIBLE EN BASE' : '• RESERVADO';
             return '<option value="' + c.code + '">' + c.code + ' — ' + c.tipo + ' (' + c.medida + ') [' + tag + ']</option>';
         }).join('');
     }
 
     let targetCode = preselectedCode;
-    if (!targetCode) {
-        const libre = list.find(c => c.estado === 'empresa');
-        targetCode = libre ? libre.code : (list[0] ? list[0].code : '');
+    if (!targetCode || !disponibles.some(c => c.code === targetCode)) {
+        const libre = disponibles.find(c => c.estado === 'empresa');
+        targetCode = libre ? libre.code : disponibles[0].code;
     }
 
     if (selectEl && targetCode) {
@@ -5838,6 +5982,7 @@ window.abrirModalAlquiler = function(preselectedCode) {
         }
     }
 
+    cerrarModales();
     modal.style.display = 'flex';
     const initLat = (c && c.lat && !isNaN(c.lat)) ? c.lat : -32.6642;
     const initLng = (c && c.lng && !isNaN(c.lng)) ? c.lng : -60.7932;
@@ -6021,6 +6166,17 @@ window.guardarAlquilerForm = function(e, emitirRemito) {
     const c = (appData.contenedores || []).find(x => x.code === code);
     if (!c) {
         showToast("Contenedor no encontrado.", "error");
+        return;
+    }
+
+    // Regla de negocio: un contenedor ya alquilado no puede volver a alquilarse hasta ser liberado
+    if (c.estado === 'alquilado') {
+        showToast(`⛔ El contenedor ${c.code} ya está alquilado (${c.cliente || 'en obra'}). Debe liberarlo / registrar devolución antes de volver a alquilarlo.`, "error");
+        return;
+    }
+    const tareasPend = Array.isArray(c.tareas) ? c.tareas.length : 0;
+    if (c.estado === 'reparacion' || tareasPend > 0) {
+        showToast(`⛔ El contenedor ${c.code} está en mantenimiento o tiene ${tareasPend} tarea(s) pendiente(s) y no puede alquilarse.`, "error");
         return;
     }
 
@@ -6242,7 +6398,7 @@ window.abrirModalDisponiblesBase = function() {
     if (!modal) return;
 
     const list = appData.contenedores || [];
-    const enBase = list.filter(x => x.estado === 'empresa');
+    const enBase = list.filter(x => x.estado === 'empresa' && (!Array.isArray(x.tareas) || x.tareas.length === 0));
 
     let acostaCount = 0;
     let sgCount = 0;
