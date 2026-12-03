@@ -73,6 +73,8 @@ window.supabaseSyncState = {
     conectado: false,
     sincronizando: false,
     ultimaSync: null,
+    lastAutoSyncAt: 0,
+    initializedFromSupabase: false,
     error: null
 };
 
@@ -219,27 +221,64 @@ window.supabaseToModelSeguimiento = function(row) {
 
 // Operaciones individuales en Supabase (asíncronas, en segundo plano)
 window.guardarContenedorEnSupabase = async function(c) {
-    if (!window.supabaseClient) return;
+    if (!window.supabaseClient || !c || !c.code) return false;
     try {
         const payload = window.modelToSupabaseContenedor(c);
-        const { error } = await window.supabaseClient.from('contenedores').upsert(payload, { onConflict: 'code' });
-        if (error) console.warn("Supabase upsert error en contenedor:", error);
-        else {
-            window.supabaseSyncState.ultimaSync = new Date();
-            window.actualizarBadgeSupabaseUI('ok');
+        const { data, error } = await window.supabaseClient
+            .from('contenedores')
+            .upsert(payload, { onConflict: 'code' })
+            .select()
+            .single();
+        if (error) {
+            console.warn("Supabase upsert error en contenedor:", error);
+            showToast(`⚠ No se pudo guardar ${c.code} en Supabase.`, "warning");
+            return false;
         }
+        if (data && data.id !== undefined && data.id !== null) {
+            c.id = data.id;
+            saveData(); // Actualiza caché local con el id real de Supabase
+        }
+        window.supabaseSyncState.ultimaSync = new Date();
+        window.actualizarBadgeSupabaseUI('ok');
+        return true;
     } catch(err) {
         console.warn("Error en guardarContenedorEnSupabase:", err);
+        return false;
     }
 };
 
 window.eliminarContenedorEnSupabase = async function(code) {
-    if (!window.supabaseClient) return;
+    if (!window.supabaseClient || !code) return false;
     try {
         const { error } = await window.supabaseClient.from('contenedores').delete().eq('code', code);
-        if (error) console.warn("Supabase delete error:", error);
+        if (error) {
+            console.warn("Supabase delete error:", error);
+            showToast(`⚠ Error al eliminar ${code} en Supabase.`, "error");
+            return false;
+        }
+        window.supabaseSyncState.ultimaSync = new Date();
+        window.actualizarBadgeSupabaseUI('ok');
+        return true;
     } catch(err) {
         console.warn("Error en eliminarContenedorEnSupabase:", err);
+        return false;
+    }
+};
+
+window.eliminarSeguimientoEnSupabase = async function(id) {
+    if (!window.supabaseClient || !id) return false;
+    try {
+        const { error } = await window.supabaseClient.from('seguimiento_contenedores').delete().eq('id', id);
+        if (error) {
+            console.warn("Supabase delete error en seguimiento:", error);
+            return false;
+        }
+        window.supabaseSyncState.ultimaSync = new Date();
+        window.actualizarBadgeSupabaseUI('ok');
+        return true;
+    } catch(err) {
+        console.warn("Error en eliminarSeguimientoEnSupabase:", err);
+        return false;
     }
 };
 
@@ -325,39 +364,64 @@ window.guardarEventoEnSupabase = async function(ev) {
     }
 };
 
-// Carga Inicial y Sincronización desde Supabase
+// Helper para refrescar todas las vistas y mapas tras cambios desde Supabase
+window.refrescarTodasLasVistasContenedores = function() {
+    // Si hay una ficha abierta de un contenedor que fue eliminado en Supabase, cerrarla
+    if (appData.currentFocusedCode) {
+        const existe = (appData.contenedores || []).some(x => x.code === appData.currentFocusedCode);
+        if (!existe) {
+            appData.currentFocusedCode = null;
+            try { cerrarModales(); } catch(e) {}
+        }
+    }
+    try { renderHeaderStats(); } catch(e) {}
+    try { renderDashboard(); } catch(e) {}
+    try { renderFlotaTable(); } catch(e) {}
+    try { renderAlquileresTable(); } catch(e) {}
+    try { renderSeguimientoTable(); } catch(e) {}
+    try { renderMantenimientoBoard(); } catch(e) {}
+    try { if (appData.markersGroup) populateMarkers(appData.markersGroup, false); } catch(e) {}
+    try { if (appData.dashMarkersGroup) populateMarkers(appData.dashMarkersGroup, true); } catch(e) {}
+};
+
+// Carga Inicial y Sincronización desde Supabase (Supabase = Única Fuente de Verdad)
 window.cargarDesdeSupabase = async function(silencioso) {
     if (!window.supabaseClient) {
         window.actualizarBadgeSupabaseUI('error', 'Supabase No Inicializado');
         return;
     }
+    if (window.supabaseSyncState.sincronizando) {
+        return;
+    }
 
+    window.supabaseSyncState.sincronizando = true;
     try {
-        window.actualizarBadgeSupabaseUI('syncing', 'Descargando datos...');
+        window.actualizarBadgeSupabaseUI('syncing', 'Sincronizando...');
 
-        // 1. Cargar Contenedores
-        const { data: contData, error: contErr } = await window.supabaseClient.from('contenedores').select('*').order('code');
+        // 1. Cargar Contenedores (Supabase manda siempre: incluso si está vacío [])
+        const { data: contData, error: contErr } = await window.supabaseClient
+            .from('contenedores')
+            .select('*')
+            .order('code');
         if (contErr) throw contErr;
 
-        if (Array.isArray(contData) && contData.length > 0) {
-            console.log(`✓ Descargados ${contData.length} contenedores de Supabase.`);
-            appData.contenedores = contData.map(window.supabaseToModelContenedor);
-            saveData(false); // Guarda localmente sin re-enviar
-        } else if (Array.isArray(appData.contenedores) && appData.contenedores.length > 0) {
-            console.log("Tabla contenedores vacía en Supabase. Subiendo inventario inicial...");
-            await window.subirFlotaCompletaASupabase(false);
-        }
+        appData.contenedores = Array.isArray(contData)
+            ? contData.map(window.supabaseToModelContenedor)
+            : [];
+        window.supabaseSyncState.initializedFromSupabase = true;
+        console.log(`✓ Sincronizados ${appData.contenedores.length} contenedores desde Supabase (fuente de verdad).`);
+        saveData(); // Solo actualiza caché local, NUNCA re-sube a Supabase
 
-        // 2. Cargar Seguimiento & Trazabilidad
-        const { data: segData, error: segErr } = await window.supabaseClient.from('seguimiento_contenedores').select('*').order('created_at', { ascending: false });
-        if (!segErr && Array.isArray(segData) && segData.length > 0) {
-            console.log(`✓ Descargados ${segData.length} movimientos de seguimiento de Supabase.`);
+        // 2. Cargar Seguimiento & Trazabilidad (Supabase manda siempre)
+        const { data: segData, error: segErr } = await window.supabaseClient
+            .from('seguimiento_contenedores')
+            .select('*')
+            .order('created_at', { ascending: false });
+        if (!segErr && Array.isArray(segData)) {
             appData.seguimientoMovimientos = segData.map(window.supabaseToModelSeguimiento);
-            guardarSeguimientoData(false);
-        } else if (Array.isArray(appData.seguimientoMovimientos) && appData.seguimientoMovimientos.length > 0) {
-            console.log("Subiendo movimientos iniciales de seguimiento a Supabase...");
-            const segPayloads = appData.seguimientoMovimientos.map(window.modelToSupabaseSeguimiento);
-            await window.supabaseClient.from('seguimiento_contenedores').upsert(segPayloads, { onConflict: 'id' });
+            appData.seguimientoLoadedFromSupabase = true;
+            guardarSeguimientoData();
+            console.log(`✓ Sincronizados ${appData.seguimientoMovimientos.length} movimientos de seguimiento desde Supabase.`);
         }
 
         // 3. Cargar Usuarios desde la tabla unificada 'usuarios'
@@ -385,11 +449,19 @@ window.cargarDesdeSupabase = async function(silencioso) {
                 };
             });
             saveUsers(false);
+            if (appData.currentUser) {
+                const updatedMe = appData.users.find(u => u.username === appData.currentUser.username);
+                if (updatedMe) {
+                    appData.currentUser = updatedMe;
+                    try { sessionStorage.setItem(SESSION_KEY, JSON.stringify(updatedMe)); } catch(e) {}
+                }
+            }
         }
 
         // 4. Cargar Configuración
-        const { data: cfgData, error: cfgErr } = await window.supabaseClient.from('configuracion_contenedores').select('*').limit(1).single();
-        if (!cfgErr && cfgData) {
+        const { data: cfgRows, error: cfgErr } = await window.supabaseClient.from('configuracion_contenedores').select('*').limit(1);
+        const cfgData = !cfgErr && Array.isArray(cfgRows) && cfgRows.length > 0 ? cfgRows[0] : null;
+        if (cfgData) {
             appData.settings = {
                 empresa: cfgData.empresa,
                 cuit: cfgData.cuit,
@@ -403,8 +475,12 @@ window.cargarDesdeSupabase = async function(silencioso) {
         }
 
         // 5. Cargar Eventos Operativos
-        const { data: evData, error: evErr } = await window.supabaseClient.from('eventos_operativos').select('*').order('created_at', { ascending: false }).limit(60);
-        if (!evErr && Array.isArray(evData) && evData.length > 0) {
+        const { data: evData, error: evErr } = await window.supabaseClient
+            .from('eventos_operativos')
+            .select('*')
+            .order('created_at', { ascending: false })
+            .limit(60);
+        if (!evErr && Array.isArray(evData)) {
             appData.activityEvents = evData.map(e => ({
                 id: e.id,
                 tipo: e.tipo,
@@ -419,30 +495,48 @@ window.cargarDesdeSupabase = async function(silencioso) {
         }
 
         window.supabaseSyncState.ultimaSync = new Date();
+        window.supabaseSyncState.lastAutoSyncAt = Date.now();
         window.actualizarBadgeSupabaseUI('ok', 'Supabase Conectado');
 
-        // Refrescar vistas en pantalla
-        try { renderHeaderStats(); } catch(e) {}
-        try { renderDashboard(); } catch(e) {}
-        try { renderFlotaTable(); } catch(e) {}
-        try { renderAlquileresTable(); } catch(e) {}
-        try { renderSeguimientoTable(); } catch(e) {}
-        try { renderMantenimientoBoard(); } catch(e) {}
+        // Refrescar todas las vistas y mapas en pantalla
+        window.refrescarTodasLasVistasContenedores();
 
         if (!silencioso) {
-            showToast("✓ Sincronizado en tiempo real con Supabase Cloud.", "success");
+            showToast("✓ Sincronizado con Supabase Cloud.", "success");
         }
     } catch(err) {
-        console.warn("Aviso en sincronización con Supabase (usando datos locales):", err);
-        window.actualizarBadgeSupabaseUI('error', 'Supabase Offline (Local)');
+        console.warn("Aviso en sincronización con Supabase:", err);
+        window.actualizarBadgeSupabaseUI('error', 'Supabase Offline (Caché)');
+
+        // Solo si aún no se cargó nada y Supabase falló por red, mostrar último caché local en modo lectura
+        if (!window.supabaseSyncState.initializedFromSupabase && (!appData.contenedores || appData.contenedores.length === 0)) {
+            try {
+                const cached = localStorage.getItem(STORAGE_KEY);
+                if (cached) {
+                    const parsed = JSON.parse(cached);
+                    if (Array.isArray(parsed)) {
+                        appData.contenedores = parsed;
+                        window.refrescarTodasLasVistasContenedores();
+                    }
+                }
+            } catch(e) {}
+        }
+    } finally {
+        window.supabaseSyncState.sincronizando = false;
     }
 };
 
-// Subida completa forzada a Supabase
+// Subida completa forzada a Supabase (solo acción manual de administrador)
 window.subirFlotaCompletaASupabase = async function(conToast) {
     if (!window.supabaseClient) {
         showToast("Supabase no está disponible.", "error");
         return;
+    }
+
+    if (conToast) {
+        if (!confirm("Esta acción subirá a Supabase todos los contenedores que ves actualmente en pantalla (no borra filas existentes en Supabase). ¿Deseás continuar?")) {
+            return;
+        }
     }
 
     try {
@@ -490,47 +584,73 @@ window.sincronizarManualmenteConSupabase = function() {
     window.cargarDesdeSupabase(false);
 };
 
-// Suscripción Realtime (WebSockets)
+// Suscripción Realtime (WebSockets) + Resincronización automática desde Supabase
 window.iniciarSupabaseRealtime = function() {
     if (!window.supabaseClient) return;
+    if (window._supabaseRealtimeInicializado) return;
+    window._supabaseRealtimeInicializado = true;
 
     try {
-        window.supabaseClient.channel('realtime-contenedores-cambios')
+        window._supabaseRealtimeChannel = window.supabaseClient.channel('realtime-contenedores-cambios')
             .on('postgres_changes', { event: '*', schema: 'public', table: 'contenedores' }, payload => {
                 console.log("⚡ Supabase Realtime (Contenedores):", payload);
                 if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
                     const row = payload.new;
-                    const contLocal = (appData.contenedores || []).find(x => x.code === row.code);
+                    if (!row) return;
+                    const mapped = window.supabaseToModelContenedor(row);
+                    const contLocal = (appData.contenedores || []).find(x =>
+                        x.code === mapped.code || (mapped.id !== undefined && mapped.id !== null && String(x.id) === String(mapped.id))
+                    );
                     if (contLocal) {
-                        Object.assign(contLocal, window.supabaseToModelContenedor(row));
+                        Object.assign(contLocal, mapped);
                     } else {
-                        appData.contenedores.push(window.supabaseToModelContenedor(row));
+                        appData.contenedores.push(mapped);
+                        appData.contenedores.sort((a, b) => String(a.code || '').localeCompare(String(b.code || '')));
                     }
                 } else if (payload.eventType === 'DELETE') {
-                    const row = payload.old;
-                    if (row && row.code) {
-                        appData.contenedores = appData.contenedores.filter(x => x.code !== row.code);
+                    const row = payload.old || {};
+                    const beforeCount = (appData.contenedores || []).length;
+                    if (row.id !== undefined && row.id !== null) {
+                        appData.contenedores = (appData.contenedores || []).filter(x => String(x.id) !== String(row.id));
+                    } else if (row.code) {
+                        appData.contenedores = (appData.contenedores || []).filter(x => x.code !== row.code);
+                    }
+                    const afterCount = (appData.contenedores || []).length;
+                    if (beforeCount === afterCount) {
+                        // Si payload.old no trajo code o no coincidió el id local, re-descargar estado exacto de Supabase
+                        window.cargarDesdeSupabase(true);
+                        return;
                     }
                 }
-                saveData(false);
-                renderHeaderStats();
-                renderDashboard();
-                renderFlotaTable();
-                renderAlquileresTable();
+                window.supabaseSyncState.ultimaSync = new Date();
+                window.actualizarBadgeSupabaseUI('ok', 'Supabase Conectado');
+                saveData(); // Solo caché local
+                window.refrescarTodasLasVistasContenedores();
             })
             .on('postgres_changes', { event: '*', schema: 'public', table: 'seguimiento_contenedores' }, payload => {
                 console.log("⚡ Supabase Realtime (Seguimiento):", payload);
                 if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
                     const row = payload.new;
-                    const movLocal = (appData.seguimientoMovimientos || []).find(x => x.id === row.id);
+                    if (!row) return;
+                    const movLocal = (appData.seguimientoMovimientos || []).find(x => String(x.id) === String(row.id));
                     if (movLocal) {
                         Object.assign(movLocal, window.supabaseToModelSeguimiento(row));
                     } else {
                         if (!Array.isArray(appData.seguimientoMovimientos)) appData.seguimientoMovimientos = [];
                         appData.seguimientoMovimientos.unshift(window.supabaseToModelSeguimiento(row));
                     }
+                } else if (payload.eventType === 'DELETE') {
+                    const row = payload.old || {};
+                    const beforeCount = (appData.seguimientoMovimientos || []).length;
+                    if (row.id !== undefined && row.id !== null) {
+                        appData.seguimientoMovimientos = (appData.seguimientoMovimientos || []).filter(x => String(x.id) !== String(row.id));
+                    }
+                    if ((appData.seguimientoMovimientos || []).length === beforeCount) {
+                        window.cargarDesdeSupabase(true);
+                        return;
+                    }
                 }
-                guardarSeguimientoData(false);
+                guardarSeguimientoData();
                 renderSeguimientoTable();
             })
             .subscribe((status) => {
@@ -539,6 +659,28 @@ window.iniciarSupabaseRealtime = function() {
     } catch(e) {
         console.warn("No se pudo conectar suscripción Realtime:", e);
     }
+
+    // Resincronizar automáticamente al volver a la pestaña/ventana (ej. luego de borrar en Supabase Dashboard)
+    const triggerAutoSync = function() {
+        if (!window.supabaseClient) return;
+        const now = Date.now();
+        if (now - (window.supabaseSyncState.lastAutoSyncAt || 0) < 2500) return;
+        window.cargarDesdeSupabase(true);
+    };
+
+    document.addEventListener('visibilitychange', function() {
+        if (document.visibilityState === 'visible') {
+            triggerAutoSync();
+        }
+    });
+    window.addEventListener('focus', triggerAutoSync);
+
+    // Respaldo periódico cada 30s mientras la app esté visible por si el WebSocket Realtime no está activo
+    setInterval(function() {
+        if (document.visibilityState === 'visible' && window.supabaseClient) {
+            window.cargarDesdeSupabase(true);
+        }
+    }, 30000);
 };
 
 window.descargarScriptSQLSupabase = function() {
@@ -551,11 +693,11 @@ window.descargarScriptSQLSupabase = function() {
     showToast("✓ Descargando script SQL completo para Supabase.", "info");
 };
 
-// Carga Inicial de Datos
+// Carga Inicial de Datos (Supabase es la fuente de verdad principal)
 window.initContenedoresApp = function() {
-    console.log("Iniciando Sistema de Contenedores Acosta Servicios...");
+    console.log("Iniciando Sistema de Contenedores Acosta Servicios (Fuente de verdad: Supabase)...");
 
-    // 1. Cargar Usuarios
+    // 1. Cargar Usuarios (caché rápido para login hasta que responda Supabase)
     try {
         const localUsers = localStorage.getItem(USERS_STORAGE_KEY);
         if (localUsers) {
@@ -571,116 +713,46 @@ window.initContenedoresApp = function() {
                     updated = true;
                 }
             });
-            if (updated) saveUsers();
+            if (updated) saveUsers(false);
         } else {
             appData.users = JSON.parse(JSON.stringify(DEFAULT_USERS));
-            saveUsers();
+            saveUsers(false);
         }
     } catch(e) {
         appData.users = JSON.parse(JSON.stringify(DEFAULT_USERS));
     }
 
-    // 2. Cargar Configuración
+    // 2. Cargar Configuración (caché local sin sobrescribir Supabase)
     try {
         const localSettings = localStorage.getItem(SETTINGS_STORAGE_KEY);
         if (localSettings) {
             appData.settings = JSON.parse(localSettings);
         } else {
             appData.settings = JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
-            saveSettings();
+            saveSettings(false);
         }
     } catch(e) {
         appData.settings = JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
     }
 
-    // 3. Cargar Contenedores (Asegurar que siempre haya datos de las 50 unidades)
-    try {
-        const local = localStorage.getItem(STORAGE_KEY);
-        if (local) {
-            const parsed = JSON.parse(local);
-            if (Array.isArray(parsed) && parsed.length > 0) {
-                appData.contenedores = parsed;
-            }
-        }
-    } catch(e) {
-        console.warn("Error leyendo localStorage contenedores:", e);
-    }
-
-    if (!appData.contenedores || appData.contenedores.length === 0) {
-        if (window.CONTENEDORES_INITIAL_DB && Array.isArray(window.CONTENEDORES_INITIAL_DB)) {
-            appData.contenedores = JSON.parse(JSON.stringify(window.CONTENEDORES_INITIAL_DB));
-            saveData();
-        }
-    }
-
-    // Auto-migrar unidades con coordenadas antiguas a Base Operativa Timbúes (-32.6642) y auto-reparar coordenadas faltantes
-    if (Array.isArray(appData.contenedores)) {
-        let migrados = false;
-        appData.contenedores.forEach(c => {
-            if (c.lat === -34.6795 || (c.estado === 'empresa' && (!c.lat || c.lat < -33.5))) {
-                c.lat = -32.6642 + (Math.random() - 0.5) * 0.004;
-                c.lng = -60.7932 + (Math.random() - 0.5) * 0.004;
-                migrados = true;
-            }
-            if (!c.lat || !c.lng || isNaN(c.lat) || isNaN(c.lng) || (c.lat === 0 && c.lng === 0)) {
-                const fallback = window.obtenerCoordenadasPorUbicacion ? window.obtenerCoordenadasPorUbicacion(c.ubicacion || 'Base Operativa — Timbúes') : { lat: -32.6642, lng: -60.7932 };
-                c.lat = fallback.lat;
-                c.lng = fallback.lng;
-                migrados = true;
-            }
-        });
-
-        // REQUERIMIENTO: Asegurar presencia de unidad C-55 agregada por el usuario
-        const c55Exists = appData.contenedores.some(c => (c.code || '').toUpperCase().replace('-', '') === 'C55');
-        if (!c55Exists) {
-            appData.contenedores.push({
-                code: "C-55",
-                tipo: "Oficina",
-                medida: "20'",
-                estado: "empresa",
-                pago: "al_dia",
-                proveedor: "ACOSTA SERVICIOS SRL",
-                ubicacion: "Base Operativa — Timbúes",
-                lat: -32.6626,
-                lng: -60.7916,
-                entrega: new Date().toISOString().split('T')[0],
-                retiro: "",
-                obsEntrega: "Unidad C-55 dada de alta en Base Timbúes.",
-                obsRetiro: "",
-                tareas: [],
-                historial: [
-                    {
-                        fecha: new Date().toISOString().split('T')[0],
-                        accion: "Alta de unidad",
-                        cliente: "-",
-                        ubicacion: "Base Operativa — Timbúes",
-                        estado: "empresa"
-                    }
-                ]
-            });
-            migrados = true;
-            console.log("Unidad C-55 garantizada en memoria y mapa.");
-        }
-
-        // REQUERIMIENTO: Asegurar que figuren al menos 3 contenedores de SG Montajes
-        const sgCount = appData.contenedores.filter(c => (c.proveedor || '').includes('SG')).length;
-        if (sgCount < 3 && appData.contenedores.length >= 3) {
-            let asignados = sgCount;
-            for (let c of appData.contenedores) {
-                if (asignados >= 3) break;
-                if (!c.proveedor || !c.proveedor.includes('SG')) {
-                    c.proveedor = 'SG Montajes';
-                    asignados++;
+    // 3. Contenedores y Seguimiento: SIEMPRE rige Supabase cuando está disponible
+    if (window.supabaseClient) {
+        appData.contenedores = [];
+        appData.seguimientoMovimientos = [];
+    } else {
+        // Modo offline sin cliente Supabase: usar únicamente caché local si existe
+        try {
+            const local = localStorage.getItem(STORAGE_KEY);
+            if (local) {
+                const parsed = JSON.parse(local);
+                if (Array.isArray(parsed)) {
+                    appData.contenedores = parsed;
                 }
             }
-            migrados = true;
-            console.log("Garantizadas 3 unidades pertenecientes a SG Montajes en la flota.");
+        } catch(e) {
+            console.warn("Error leyendo caché local de contenedores:", e);
         }
-
-        if (migrados) saveData();
     }
-
-    console.log(`Contenedores cargados en memoria: ${appData.contenedores ? appData.contenedores.length : 0}`);
 
     // 4. Prellenar usuario por defecto en el login
     const uInp = document.getElementById('login-username');
@@ -692,15 +764,13 @@ window.initContenedoresApp = function() {
     checkAuthSession();
     setupEscapeListener();
 
-    // 6. Conectar y sincronizar con Supabase Cloud en tiempo real
-    setTimeout(function() {
-        if (typeof window.cargarDesdeSupabase === 'function') {
-            window.cargarDesdeSupabase(true);
-        }
-        if (typeof window.iniciarSupabaseRealtime === 'function') {
-            window.iniciarSupabaseRealtime();
-        }
-    }, 150);
+    // 6. Descargar inmediatamente desde Supabase Cloud y activar Realtime
+    if (typeof window.cargarDesdeSupabase === 'function') {
+        window.cargarDesdeSupabase(true);
+    }
+    if (typeof window.iniciarSupabaseRealtime === 'function') {
+        window.iniciarSupabaseRealtime();
+    }
 };
 
 function checkAuthSession() {
@@ -941,26 +1011,17 @@ window.ejecutarLogout = function() {
     mostrarLogin();
 };
 
-function saveData(syncSupabase = true) {
+function saveData(modifiedContenedor = null) {
     try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(appData.contenedores));
     } catch(e) {
-        console.error("Error al guardar contenedores localmente:", e);
+        console.error("Error al guardar caché local de contenedores:", e);
     }
 
-    if (syncSupabase && window.supabaseClient && Array.isArray(appData.contenedores)) {
-        try {
-            const payloads = appData.contenedores.map(window.modelToSupabaseContenedor);
-            window.supabaseClient.from('contenedores').upsert(payloads, { onConflict: 'code' })
-                .then(({ error }) => {
-                    if (error) console.warn("Supabase background sync contenedores:", error);
-                    else {
-                        window.supabaseSyncState.ultimaSync = new Date();
-                        window.actualizarBadgeSupabaseUI('ok');
-                    }
-                })
-                .catch(err => console.warn("Error en background sync Supabase:", err));
-        } catch(err) {}
+    // NUNCA hace upsert masivo de toda la flota (evita resucitar contenedores borrados en Supabase).
+    // Solo sincroniza el contenedor puntual modificado cuando se pasa como argumento.
+    if (modifiedContenedor && typeof modifiedContenedor === 'object' && modifiedContenedor.code && window.supabaseClient) {
+        window.guardarContenedorEnSupabase(modifiedContenedor);
     }
 }
 
@@ -2697,7 +2758,7 @@ window.agregarNotaContenedor = function(code) {
         fecha: fechaStr
     });
 
-    saveData();
+    saveData(c);
     input.value = '';
     renderNotasContenedor(c);
     logOperationalEvent('alta', `Nota añadida en contenedor ${c.code}: "${texto.slice(0, 35)}..."`, c.code);
@@ -2784,15 +2845,17 @@ window.initCollaborativeEngine = function() {
                 }
             }
         } else if (data.type === 'DATA_UPDATE') {
-            try {
-                const stored = localStorage.getItem(STORAGE_KEY);
-                if (stored) {
-                    appData.contenedores = JSON.parse(stored);
-                    if (appData.currentView === 'flota') renderFlotaTable();
-                    if (appData.currentView === 'dashboard') renderDashboard();
-                    if (appData.currentView === 'alquileres') renderAlquileresTable();
-                }
-            } catch(e) {}
+            if (window.supabaseClient && typeof window.cargarDesdeSupabase === 'function') {
+                window.cargarDesdeSupabase(true);
+            } else {
+                try {
+                    const stored = localStorage.getItem(STORAGE_KEY);
+                    if (stored) {
+                        appData.contenedores = JSON.parse(stored);
+                        window.refrescarTodasLasVistasContenedores();
+                    }
+                } catch(e) {}
+            }
         } else if (data.type === 'NOTE_ADDED') {
             const c = (appData.contenedores || []).find(x => x.code === data.payload.code);
             if (c) {
@@ -3499,7 +3562,7 @@ window.toggleProveedorContenedor = function(code) {
     if (!cont) return;
     const isSg = (cont.proveedor || '').toUpperCase().includes('SG') || (cont.proveedor || '').toUpperCase().includes('MONTAJES');
     cont.proveedor = isSg ? 'ACOSTA SERVICIOS SRL' : 'SG MONTAJES SRL';
-    saveData();
+    saveData(cont);
     renderHeaderStats();
     renderDashboard();
     renderFlotaTable();
@@ -3882,7 +3945,7 @@ window.renderSeguimientoTable = function() {
     const tbody = document.getElementById('seguimiento-table-body');
     if (!tbody) return;
 
-    if (!Array.isArray(appData.seguimientoMovimientos) || appData.seguimientoMovimientos.length === 0) {
+    if (!window.supabaseClient && (!Array.isArray(appData.seguimientoMovimientos) || appData.seguimientoMovimientos.length === 0)) {
         cargarSeguimientoData();
     }
 
@@ -4095,6 +4158,7 @@ window.marcarEntradaSeguimiento = function(movId) {
 
         // Actualizar el contenedor en la flota general si correspondía
         const cont = (appData.contenedores || []).find(x => x.code === mov.code);
+        let contModificado = null;
         if (cont && cont.estado === 'alquilado') {
             cont.estado = 'empresa';
             cont.cliente = '';
@@ -4103,9 +4167,10 @@ window.marcarEntradaSeguimiento = function(movId) {
             cont.lat = baseCoords.lat;
             cont.lng = baseCoords.lng;
             cont.retiro = '';
+            contModificado = cont;
         }
 
-        saveData();
+        saveData(contModificado);
         guardarSeguimientoData();
         try { window.guardarSeguimientoEnSupabase(mov); } catch(e) {}
 
@@ -4308,7 +4373,7 @@ window.guardarNuevoMovimientoForm = function(e) {
             cont.ubicacion = 'Base Operativa — Timbúes';
             cont.retiro = '';
         }
-        saveData();
+        saveData(cont);
     }
 
     cerrarModales();
@@ -4513,7 +4578,7 @@ window.completarTarea = function(code, idx) {
     if (cont.tareas.length === 0 && cont.estado === 'reparacion') {
         cont.estado = 'empresa';
     }
-    saveData();
+    saveData(cont);
     renderMantenimientoBoard();
     renderFlotaTable();
     renderDashboard();
@@ -4734,17 +4799,18 @@ window.exportarBackupJSON = function() {
     showToast("✓ Backup completo exportado en JSON.", "success");
 };
 
-window.restaurarDatosOriginales = function() {
-    if (confirm("¿Está seguro de restaurar los 50 contenedores originales de la base de datos?")) {
+window.restaurarDatosOriginales = async function() {
+    if (confirm("¿Está seguro de restaurar los 50 contenedores de ejemplo y subirlos a Supabase?")) {
         if (window.CONTENEDORES_INITIAL_DB) {
             appData.contenedores = JSON.parse(JSON.stringify(window.CONTENEDORES_INITIAL_DB));
             saveData();
-            renderHeaderStats();
-            renderDashboard();
-            renderFlotaTable();
-            renderAlquileresTable();
-            renderMantenimientoBoard();
-            showToast("✓ 50 Contenedores originales restaurados con éxito.", "success");
+            if (window.supabaseClient) {
+                await window.subirFlotaCompletaASupabase(false);
+                await window.cargarDesdeSupabase(true);
+            } else {
+                window.refrescarTodasLasVistasContenedores();
+            }
+            showToast("✓ 50 Contenedores originales restaurados y sincronizados con Supabase.", "success");
         }
     }
 };
@@ -5117,7 +5183,7 @@ window.verContenedorEnMapa = function(code) {
         const fallback = window.obtenerCoordenadasPorUbicacion ? window.obtenerCoordenadasPorUbicacion(c.ubicacion || 'Base Operativa — Timbúes') : { lat: -32.6625, lng: -60.7915 };
         c.lat = fallback.lat;
         c.lng = fallback.lng;
-        saveData();
+        saveData(c);
     }
 
     cerrarModales();
@@ -5326,7 +5392,7 @@ window.guardarContenedorForm = function(e) {
     cont.lat = lat;
     cont.lng = lng;
 
-    saveData();
+    saveData(cont);
     cerrarModales();
     renderHeaderStats();
     renderDashboard();
@@ -5338,7 +5404,6 @@ window.guardarContenedorForm = function(e) {
     if (appData.dashMarkersGroup) populateMarkers(appData.dashMarkersGroup, true);
 
     showToast(`✓ Contenedor ${code} guardado con éxito. Ubicado en el mapa.`, "success");
-    try { window.guardarContenedorEnSupabase(cont); } catch(e) {}
 
     try {
         logOperationalEvent(isNew ? 'alta' : 'modificacion', `${isNew ? 'Alta de nuevo' : 'Actualización de'} contenedor ${code} (${cont.tipo} ${cont.medida}, prov: ${cont.proveedor}) en "${cont.ubicacion}"`, code);
@@ -5473,7 +5538,7 @@ window.guardarProrroga = function() {
     const c = appData.contenedores.find(x => x.code === code);
     if (c) {
         c.retiro = nuevaFecha;
-        saveData();
+        saveData(c);
         cerrarModales();
         renderAlquileresTable();
         renderDashboard();
@@ -5505,19 +5570,21 @@ window.abrirModalDevolucion = function(code) {
         c.lat = baseCoords.lat;
         c.lng = baseCoords.lng;
         c.retiro = '';
-        saveData();
+        saveData(c);
 
         // Actualizar registro en Seguimiento y Trazabilidad
         if (Array.isArray(appData.seguimientoMovimientos)) {
             const movActivo = appData.seguimientoMovimientos.find(m => m.code === c.code && m.estadoMovimiento === 'en_obra');
             const hoy = new Date().toISOString().split('T')[0];
             const hora = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            let movParaSync = null;
             if (movActivo) {
                 movActivo.fechaEntrada = hoy;
                 movActivo.horaEntrada = hora;
                 movActivo.estadoMovimiento = 'en_base';
+                movParaSync = movActivo;
             } else {
-                appData.seguimientoMovimientos.unshift({
+                movParaSync = {
                     id: 'seg_dev_' + Date.now() + '_' + c.code,
                     code: c.code,
                     tipo: c.tipo,
@@ -5535,9 +5602,11 @@ window.abrirModalDevolucion = function(code) {
                     trasladoHoras: c.trasladoHoras || '',
                     observaciones: `Devolución y recepción en base de ${c.code}`,
                     remitoNumero: 'REM-' + Math.floor(100 + Math.random() * 900)
-                });
+                };
+                appData.seguimientoMovimientos.unshift(movParaSync);
             }
             guardarSeguimientoData();
+            try { if (movParaSync) window.guardarSeguimientoEnSupabase(movParaSync); } catch(e) {}
             try { renderSeguimientoTable(); } catch(e) {}
         }
 
@@ -5607,7 +5676,7 @@ window.agregarTareaMantenimiento = function() {
         if (!Array.isArray(c.tareas)) c.tareas = [];
         c.tareas.push(tarea);
         c.estado = 'reparacion';
-        saveData();
+        saveData(c);
         abrirModalMantenimiento(code);
         renderFlotaTable();
         renderDashboard();
@@ -5621,7 +5690,7 @@ window.agregarTareaMantenimiento = function() {
     }
 };
 
-window.eliminarContenedor = function(code) {
+window.eliminarContenedor = async function(code) {
     const p = window.obtenerPermisosUsuario ? window.obtenerPermisosUsuario() : { puedeEditarFlota: true };
     if (!p.puedeEditarFlota) {
         showToast("No tienes permisos para eliminar unidades de la flota.", "warning");
@@ -5629,12 +5698,11 @@ window.eliminarContenedor = function(code) {
     }
     if (confirm(`¿Está seguro de eliminar el contenedor ${code} de la flota?`)) {
         appData.contenedores = appData.contenedores.filter(x => x.code !== code);
-        saveData();
-        try { window.eliminarContenedorEnSupabase(code); } catch(e) {}
-        renderHeaderStats();
-        renderDashboard();
-        renderFlotaTable();
+        saveData(); // Solo caché local, sin re-subir el resto
+        try { await window.eliminarContenedorEnSupabase(code); } catch(e) {}
+        window.refrescarTodasLasVistasContenedores();
         showToast(`Contenedor ${code} eliminado.`, "warning");
+        try { sendLiveSignal({ type: 'DATA_UPDATE' }); } catch(e) {}
     }
 };
 
@@ -5989,12 +6057,12 @@ window.guardarAlquilerForm = function(e, emitirRemito) {
     c.lat = lat;
     c.lng = lng;
 
-    saveData();
+    saveData(c);
 
     // Registrar salida en Seguimiento y Trazabilidad
     if (!Array.isArray(appData.seguimientoMovimientos)) appData.seguimientoMovimientos = [];
     const ahora = new Date();
-    appData.seguimientoMovimientos.unshift({
+    const nuevoMovAlq = {
         id: 'seg_alq_' + Date.now() + '_' + c.code,
         code: c.code,
         tipo: c.tipo,
@@ -6013,8 +6081,10 @@ window.guardarAlquilerForm = function(e, emitirRemito) {
         trasladoHoras: c.trasladoHoras,
         observaciones: c.observaciones || `Alquiler asignado a ${c.cliente}`,
         remitoNumero: 'REM-' + Math.floor(100 + Math.random() * 900)
-    });
+    };
+    appData.seguimientoMovimientos.unshift(nuevoMovAlq);
     guardarSeguimientoData();
+    try { window.guardarSeguimientoEnSupabase(nuevoMovAlq); } catch(e) {}
 
     cerrarModales();
 

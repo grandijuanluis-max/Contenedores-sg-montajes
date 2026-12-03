@@ -185,7 +185,10 @@ CREATE POLICY "Acceso completo a Usuarios" ON public.usuarios FOR ALL USING (tru
 DROP POLICY IF EXISTS "Acceso completo a Eventos" ON public.eventos_operativos;
 CREATE POLICY "Acceso completo a Eventos" ON public.eventos_operativos FOR ALL USING (true) WITH CHECK (true);
 
--- 6. REALTIME
+-- 6. REALTIME (con REPLICA IDENTITY FULL para que los DELETE envíen el registro completo)
+ALTER TABLE public.contenedores REPLICA IDENTITY FULL;
+ALTER TABLE public.seguimiento_contenedores REPLICA IDENTITY FULL;
+
 DO $$
 BEGIN
     BEGIN

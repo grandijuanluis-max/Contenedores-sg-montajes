@@ -1,0 +1,1567 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Flota y Alquiler de Contenedores — ACOSTA SERVICIOS SRL</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="html2pdf.bundle.min.js"></script>
+    <link rel="stylesheet" href="styles.css?v=122">
+</head>
+<body>
+
+    <!-- Notificaciones flotantes -->
+    <div id="toast-container"></div>
+
+        <!-- ================= 1. PANTALLA DE LOGIN ================= -->
+    <section id="login-view" style="min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px;">
+        <div class="login-card">
+            <div class="login-logo">
+                <img src="logo_acosta.png" alt="ACOSTA SERVICIOS" style="width: 160px; height: auto; max-height: 70px; object-fit: contain;">
+                <div class="login-title">ACOSTA <span style="color: #f5c400;">SERVICIOS</span></div>
+                <div class="login-subtitle">Gestión de Contenedores</div>
+            </div>
+            <div>
+                <div class="form-group" style="margin-bottom: 12px; text-align: left;">
+                    <label style="color: #cbd5e1; font-size: 12px; font-weight: 600; display: block; margin-bottom: 4px;">Usuario</label>
+                    <input type="text" id="login-username" value="melani" placeholder="Ingrese su usuario" autocomplete="username" style="width: 100%; padding: 8px 12px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.15); background: rgba(30,41,59,0.85); color: #fff; font-size: 13px; outline: none;" onkeydown="if(event.key === 'Enter') { const p=document.getElementById('login-password'); if(p) p.focus(); }">
+                </div>
+                <div class="form-group" style="margin-bottom: 14px; text-align: left;">
+                    <label style="color: #cbd5e1; font-size: 12px; font-weight: 600; display: block; margin-bottom: 4px;">Contraseña</label>
+                    <input type="password" id="login-password" value="123" placeholder="••••••••" autocomplete="current-password" style="width: 100%; padding: 8px 12px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.15); background: rgba(30,41,59,0.85); color: #fff; font-size: 13px; outline: none;" onkeydown="if(event.key === 'Enter') { window.ejecutarLogin(event); }">
+                </div>
+                <button type="button" class="btn btn-primary" onclick="window.ejecutarLogin(event)" style="width: 100%; height: 42px; font-size: 14px; font-weight: bold; justify-content: center; margin-top: 6px; cursor: pointer; background: #0284c7; border: none; border-radius: 6px; color: white; display: flex; align-items: center; gap: 8px;">
+                    <i class="fas fa-sign-in-alt"></i> Ingresar al Sistema
+                </button>
+            </div>
+            <div style="margin-top: 18px; font-size: 10.5px; color: #64748b;">
+                ACOSTA SERVICIOS SRL • Control de Flota & Logística
+            </div>
+        </div>
+    </section>
+
+    <!-- ================= 2. APLICACIÓN PRINCIPAL (DASHBOARD) ================= -->
+    <div id="main-app-view" style="display: none; min-height: 100vh; flex-direction: column;">
+
+        <!-- Encabezado Superior -->
+        <header class="glass-header">
+            <div class="logo-block">
+                <img src="logo_acosta.png" alt="ACOSTA SERVICIOS" style="height: 38px; width: auto; object-fit: contain;">
+                <div class="logo-text">ACOSTA <span style="color: #f5c400;">SERVICIOS</span> <span style="font-size: 11px; font-weight: 600; color: #38bdf8; margin-left: 6px;">CONTENEDORES</span></div>
+            </div>
+
+            <div style="font-size: 11.5px; color: #94a3b8; display: flex; align-items: center; gap: 8px;">
+                <span style="width: 8px; height: 8px; border-radius: 50%; background: #10b981; display: inline-block;"></span>
+                <span id="header-stats-summary">Cargando flota...</span>
+            </div>
+
+            <!-- Badge de Sincronización Supabase Cloud -->
+            <div id="supabase-sync-badge" onclick="sincronizarManualmenteConSupabase()" style="cursor: pointer; display: inline-flex; align-items: center; gap: 6px; background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.4); padding: 4px 10px; border-radius: 20px; font-size: 11px; font-weight: 700; color: #10b981; transition: all 0.2s;" title="Base de Datos Supabase. Haz clic para sincronizar ahora.">
+                <i class="fas fa-cloud" id="supabase-sync-icon"></i>
+                <span id="supabase-sync-text">Supabase Conectado</span>
+            </div>
+
+            <div style="display: flex; align-items: center; gap: 8px; position: relative;">
+
+
+                <!-- Botón Usuarios en Línea -->
+                <div style="position: relative;">
+                    <button id="btn-header-online-users" class="btn btn-secondary btn-sm" onclick="toggleOnlineUsersFlyout(event)" style="display: inline-flex; align-items: center; gap: 6px; border-color: rgba(16, 185, 129, 0.4); background: rgba(16, 185, 129, 0.12); color: #ffffff;" title="Ver operadores conectados en tiempo real">
+                        <span class="pulse-dot pulse-green"></span>
+                        <span id="header-online-count" style="font-weight: 700; color: #10b981;">1 en línea</span>
+                        <i class="fas fa-chevron-down" style="font-size: 9px; opacity: 0.7;"></i>
+                    </button>
+
+                    <!-- Dropdown Flyout de Usuarios Conectados -->
+                    <div id="flyout-online-users" class="online-users-dropdown" style="display: none;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--glass-border); padding-bottom: 8px; margin-bottom: 8px;">
+                            <strong style="font-size: 12px; color: #ffffff;"><i class="fas fa-users" style="color: #38bdf8;"></i> Operadores Conectados</strong>
+                            <span id="online-users-total-badge" class="badge-estado badge-alquilado" style="font-size: 10px;">1 activo</span>
+                        </div>
+                        <div id="online-users-list" style="display: flex; flex-direction: column; gap: 6px; max-height: 250px; overflow-y: auto;">
+                            <!-- Inyectado dinámicamente -->
+                        </div>
+                        <div style="margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--glass-border); font-size: 10px; color: #94a3b8; text-align: center;">
+                            <i class="fas fa-satellite-dish" style="color: #F3B229;"></i> Presencia colaborativa en vivo
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Botón Torre de Control (Live Feed & Pings) -->
+                <button id="btn-open-torre" class="btn btn-primary btn-sm" onclick="toggleTorreControl()" style="display: inline-flex; align-items: center; gap: 6px; background: linear-gradient(135deg, #0284c7 0%, #00529F 100%); border-color: #38bdf8; box-shadow: 0 0 10px rgba(56, 189, 248, 0.25);" title="Abrir Torre de Control">
+                    <i class="fas fa-tower-broadcast"></i>
+                    <span>Torre de Control</span>
+                    <span id="tower-pings-badge" class="badge-estado badge-reservado" style="font-size: 9px; padding: 1px 5px; display: none;">0</span>
+                </button>
+
+                <div style="border-left: 1px solid var(--glass-border); height: 20px; margin: 0 2px;"></div>
+
+                <button id="btn-header-alta-contenedor" class="btn btn-warning btn-sm" onclick="abrirModalNuevoContenedor()">
+                    <i class="fas fa-plus-circle"></i> + Alta
+                </button>
+                <button id="btn-header-excel" class="btn btn-secondary btn-sm" onclick="exportarContenedoresExcel()" title="Exportar a Excel">
+                    <i class="fas fa-file-excel"></i> Excel
+                </button>
+                <div style="border-left: 1px solid var(--glass-border); height: 20px; margin: 0 2px;"></div>
+                <span style="font-size: 12px; font-weight: 700; color: #38bdf8; display: flex; align-items: center; gap: 6px;">
+                    <i class="fas fa-user-circle"></i> <span id="current-user-display">Usuario</span>
+                    <span id="current-user-role-badge" class="badge-estado badge-empresa" style="font-size: 9.5px; padding: 2px 7px; text-transform: uppercase; letter-spacing: 0.5px;">Administrador</span>
+                </span>
+                <button class="btn btn-secondary btn-sm" onclick="ejecutarLogout()" title="Cerrar sesión">
+                    <i class="fas fa-sign-out-alt"></i> Salir
+                </button>
+            </div>
+        </header>
+
+        <!-- Barra de Navegación por Solapas con Botón Volver -->
+        <nav class="nav-bar">
+            <!-- Botón Volver Permanente y Dinámico -->
+            <button id="btn-global-back" class="btn btn-secondary btn-sm" onclick="goBack()" style="display: inline-flex; align-items: center; gap: 6px; font-weight: 700; color: #ffffff; border-color: #38bdf8; background: #0284c7; box-shadow: 0 0 10px rgba(56, 189, 248, 0.3); margin-right: 6px;" title="Volver a la pantalla anterior">
+                <i class="fas fa-arrow-left"></i> <span id="btn-global-back-label">Volver</span>
+            </button>
+            <div id="nav-back-separator" style="display: inline-block; border-left: 1px solid rgba(255, 255, 255, 0.2); height: 20px; margin: 0 6px 0 2px;"></div>
+
+            <button id="nav-btn-dashboard" class="nav-tab-btn active" onclick="switchView('dashboard')">
+                <i class="fas fa-chart-pie"></i> Tablero & KPIs
+            </button>
+            <button id="nav-btn-flota" class="nav-tab-btn" onclick="switchView('flota')">
+                <i class="fas fa-boxes-stacked"></i> Contenedores (Flota)
+            </button>
+            <button id="nav-btn-alquileres" class="nav-tab-btn" onclick="switchView('alquileres')">
+                <i class="fas fa-handshake"></i> Alquileres & Contratos
+            </button>
+            <button id="nav-btn-seguimiento" class="nav-tab-btn" onclick="switchView('seguimiento')">
+                <i class="fas fa-route"></i> Seguimiento & Trazabilidad
+            </button>
+            <button id="nav-btn-mantenimiento" class="nav-tab-btn" onclick="switchView('mantenimiento')">
+                <i class="fas fa-tools"></i> Mantenimiento & Taller
+            </button>
+            <button id="nav-btn-mapa" class="nav-tab-btn" onclick="switchView('mapa')">
+                <i class="fas fa-map-marked-alt"></i> Mapa de Obras
+            </button>
+            <button id="nav-btn-configuracion" class="nav-tab-btn" onclick="switchView('configuracion')">
+                <i class="fas fa-cog"></i> Configuración
+            </button>
+        </nav>
+
+        <!-- Contenedor Principal de Vistas -->
+        <main class="main-container">
+
+                        <!-- ================= VISTA 1: DASHBOARD EJECUTIVO ================= -->
+            <section id="view-dashboard" class="view-section">
+                
+                <!-- Hero Control Strip -->
+                <div class="dash-hero-banner">
+                    <div>
+                        <div class="dash-hero-title">
+                            <i class="fas fa-boxes-stacked" style="color: var(--warning);"></i> 
+                            Panel de Control <span>Flota & Alquileres</span>
+                        </div>
+                        <div class="dash-hero-sub">
+                            ACOSTA SERVICIOS SRL • Seguimiento en tiempo real de 50 unidades y contratos operativos
+                        </div>
+                    </div>
+                    <div class="dash-quick-actions">
+                        <button class="btn btn-warning btn-sm" onclick="abrirModalNuevoContenedor()">
+                            <i class="fas fa-plus-circle"></i> + Alta Contenedor
+                        </button>
+                        <button class="btn btn-primary btn-sm" onclick="abrirModalAsignarAlquilerDashboard()">
+                            <i class="fas fa-handshake"></i> ⚡ Asignar Alquiler
+                        </button>
+                        <button class="btn btn-secondary btn-sm" onclick="switchView('mapa')">
+                            <i class="fas fa-map-marked-alt"></i> Mapa Obras
+                        </button>
+                        <button class="btn btn-secondary btn-sm" onclick="exportarContenedoresExcel()" title="Descargar Planilla Excel">
+                            <i class="fas fa-file-excel" style="color: #10b981;"></i> Excel
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Banner de Alertas si existen vencimientos -->
+                <div id="dashboard-alerts-banner" class="alerts-banner" style="display: none;"></div>
+
+                <!-- Métricas Principales (KPI Cards) -->
+                <div id="dashboard-kpi-grid" class="kpi-grid"></div>
+
+                <!-- Fila de Analítica: Distribución por Tipo, Vencimientos y Obras -->
+                <div id="dashboard-analytics-row" class="dash-analytics-grid">
+                    
+                    <!-- Widget 1: Ocupación por Tipo -->
+                    <div class="dash-widget">
+                        <div class="dash-widget-header">
+                            <div class="dash-widget-title">
+                                <i class="fas fa-cubes" style="color: #38bdf8;"></i> Ocupación por Modelo
+                            </div>
+                            <span style="font-size: 11px; color: #94a3b8;" id="dash-utilization-pct">0% Ocupación</span>
+                        </div>
+                        <div id="dash-types-container" style="display: flex; flex-direction: column; gap: 8px;">
+                            <!-- Inyectado dinámicamente -->
+                        </div>
+                    </div>
+
+                    <!-- Widget 2: Alertas de Vencimiento y Próximos Retiros -->
+                    <div class="dash-widget">
+                        <div class="dash-widget-header">
+                            <div class="dash-widget-title">
+                                <i class="fas fa-bell" style="color: #f43f5e;"></i> Alertas de Contratos
+                            </div>
+                            <button class="btn btn-secondary btn-sm" style="padding: 2px 8px; font-size: 10px;" onclick="switchView('alquileres')">
+                                Ver todos →
+                            </button>
+                        </div>
+                        <div id="dash-alerts-container" style="display: flex; flex-direction: column; gap: 6px; max-height: 230px; overflow-y: auto;">
+                            <!-- Inyectado dinámicamente -->
+                        </div>
+                    </div>
+
+                    <!-- Widget 3: Facturación Estimada & Obras Principales -->
+                    <div class="dash-widget">
+                        <div class="dash-widget-header">
+                            <div class="dash-widget-title">
+                                <i class="fas fa-chart-line" style="color: #10b981;"></i> Rendimiento & Obras
+                            </div>
+                            <span class="badge-estado badge-alquilado" style="font-size: 10px;" id="dash-active-clients-count">0 Obras</span>
+                        </div>
+                        <div id="dash-performance-container" style="display: flex; flex-direction: column; gap: 8px;">
+                            <!-- Inyectado dinámicamente -->
+                        </div>
+                    </div>
+
+                </div>
+
+                <!-- Acceso Directo por Solapas (Dashboard enfocado y organizado) -->
+                <div class="glass-card" style="margin-top: 14px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 8px;">
+                        <div>
+                            <h4 style="margin: 0; font-size: 14px; color: var(--warning); display: flex; align-items: center; gap: 8px;">
+                                <i class="fas fa-layer-group"></i> Navegación Operativa por Solapas
+                            </h4>
+                            <span style="font-size: 11px; color: #94a3b8;">Haga clic en cualquier módulo para abrir su solapa correspondiente</span>
+                        </div>
+                    </div>
+
+                    <div class="dash-solapas-grid">
+                        <!-- Solapa 1: Contenedores y Flota -->
+                        <div class="dash-solapa-card" onclick="switchView('flota')">
+                            <div class="dash-solapa-icon" style="background: rgba(56, 189, 248, 0.15); color: #38bdf8;">
+                                <i class="fas fa-boxes-stacked"></i>
+                            </div>
+                            <div class="dash-solapa-info">
+                                <h5>Flota de Contenedores (50)</h5>
+                                <p>Inventario organizado por solapas de modelo (Oficinas, Pañoles, Comedores, Vestuarios) y estado operativo.</p>
+                                <span class="dash-solapa-link">Ver Contenedores por Solapa →</span>
+                            </div>
+                        </div>
+
+                        <!-- Solapa 2: Alquileres y Contratos -->
+                        <div class="dash-solapa-card" onclick="switchView('alquileres')">
+                            <div class="dash-solapa-icon" style="background: rgba(16, 185, 129, 0.15); color: #10b981;">
+                                <i class="fas fa-handshake"></i>
+                            </div>
+                            <div class="dash-solapa-info">
+                                <h5>Alquileres & Contratos</h5>
+                                <p>Control de contratos activos, fechas de entrega, retiros programados, prórrogas y remitos oficiales.</p>
+                                <span class="dash-solapa-link">Ir a Alquileres →</span>
+                            </div>
+                        </div>
+
+                        <!-- Solapa Seguimiento: Salidas, Entradas y Clientes -->
+                        <div class="dash-solapa-card" onclick="switchView('seguimiento')">
+                            <div class="dash-solapa-icon" style="background: rgba(56, 189, 248, 0.15); color: #38bdf8;">
+                                <i class="fas fa-route"></i>
+                            </div>
+                            <div class="dash-solapa-info">
+                                <h5>Seguimiento & Trazabilidad</h5>
+                                <p>Historial completo de salidas a cliente, entradas a base, fechas, traslados y proveedores de cada unidad.</p>
+                                <span class="dash-solapa-link">Ver Trazabilidad de Salidas y Entradas →</span>
+                            </div>
+                        </div>
+
+                        <!-- Solapa 3: Mantenimiento y Taller -->
+                        <div class="dash-solapa-card" onclick="switchView('mantenimiento')">
+                            <div class="dash-solapa-icon" style="background: rgba(244, 63, 94, 0.15); color: #f43f5e;">
+                                <i class="fas fa-tools"></i>
+                            </div>
+                            <div class="dash-solapa-info">
+                                <h5>Mantenimiento & Taller</h5>
+                                <p>Tablero técnico con checklist de tareas, reparaciones pendientes y reincorporación a base.</p>
+                                <span class="dash-solapa-link">Ir al Taller →</span>
+                            </div>
+                        </div>
+
+                        <!-- Solapa 4: Mapa de Obras -->
+                        <div class="dash-solapa-card" onclick="switchView('mapa')">
+                            <div class="dash-solapa-icon" style="background: rgba(243, 178, 41, 0.15); color: #F3B229;">
+                                <i class="fas fa-map-marked-alt"></i>
+                            </div>
+                            <div class="dash-solapa-info">
+                                <h5>Mapa de Obras en Vivo</h5>
+                                <p>Cartografía geográfica interactiva del Base Operativa Timbúes y obras activas en todo el país.</p>
+                                <span class="dash-solapa-link">Abrir Mapa Completo →</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+            </section>
+
+            <!-- ================= VISTA 2: FLOTA DE CONTENEDORES ORGANIZADA POR SOLAPAS ================= -->
+            <section id="view-flota" class="view-section" style="display: none;">
+                <!-- Header de Flota -->
+                <div style="margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+                    <div style="display: flex; align-items: center; gap: 10px;">
+                        <button class="btn btn-secondary btn-sm" onclick="switchView('dashboard')" style="font-weight: bold; color: #38bdf8; border-color: rgba(56,189,248,0.4);">
+                            <i class="fas fa-arrow-left"></i> Volver al Tablero
+                        </button>
+                        <div>
+                            <h3 style="margin: 0; font-size: 17px; color: var(--warning); display: flex; align-items: center; gap: 8px;">
+                                <i class="fas fa-boxes-stacked"></i> Flota de Contenedores
+                            </h3>
+                            <span style="font-size: 11.5px; color: #94a3b8;">50 unidades organizadas por solapa de modelo y estado operativo</span>
+                        </div>
+                    </div>
+                    <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                        <button class="btn btn-warning btn-sm" onclick="abrirModalNuevoContenedor()">
+                            <i class="fas fa-plus-circle"></i> + Alta Contenedor
+                        </button>
+                        <button class="btn btn-primary btn-sm" onclick="abrirModalAsignarAlquilerDashboard()">
+                            <i class="fas fa-handshake"></i> ⚡ Asignar Alquiler
+                        </button>
+                        <button class="btn btn-secondary btn-sm" onclick="exportarContenedoresExcel()" title="Descargar Planilla Excel">
+                            <i class="fas fa-file-excel" style="color: #10b981;"></i> Excel
+                        </button>
+                    </div>
+                </div>
+
+                <!-- SOLAPAS PRINCIPALES POR MODELO / TIPO DE CONTENEDOR -->
+                <div class="solapas-contenedores-bar">
+                    <button id="tab-tipo-todos" class="solapa-cont-btn active" onclick="setFilterTipo('todos')">
+                        <i class="fas fa-cubes"></i> Todas las Unidades <span id="badge-tipo-todos" class="solapa-badge">50</span>
+                    </button>
+                    <button id="tab-tipo-oficina" class="solapa-cont-btn" onclick="setFilterTipo('oficina')">
+                        <i class="fas fa-briefcase"></i> Oficinas <span id="badge-tipo-oficina" class="solapa-badge">12</span>
+                    </button>
+                    <button id="tab-tipo-panol" class="solapa-cont-btn" onclick="setFilterTipo('pañol')">
+                        <i class="fas fa-tools"></i> Pañoles <span id="badge-tipo-panol" class="solapa-badge">20</span>
+                    </button>
+                    <button id="tab-tipo-comedor" class="solapa-cont-btn" onclick="setFilterTipo('comedor')">
+                        <i class="fas fa-utensils"></i> Comedores <span id="badge-tipo-comedor" class="solapa-badge">18</span>
+                    </button>
+                    <button id="tab-tipo-vestuario" class="solapa-cont-btn" onclick="setFilterTipo('vestuario')">
+                        <i class="fas fa-shower"></i> Vestuarios <span id="badge-tipo-vestuario" class="solapa-badge">0</span>
+                    </button>
+                </div>
+
+                <!-- Barra de Sub-filtros por Estado y Buscador -->
+                <div class="toolbar">
+                    <div class="filter-chips-group">
+                        <span style="font-size: 11px; font-weight: 700; color: #94a3b8; margin-right: 2px;">ESTADO:</span>
+                        <button id="chip-estado-todos" class="chip-btn chip-estado active" onclick="setFilterEstado('todos')">
+                            Todos <span id="chip-count-todos" class="chip-badge">50</span>
+                        </button>
+                        <button id="chip-estado-empresa" class="chip-btn chip-estado" onclick="setFilterEstado('empresa')">
+                            <span class="pulse-dot pulse-green"></span> En Base <span id="chip-count-empresa" class="chip-badge">11</span>
+                        </button>
+                        <button id="chip-estado-alquilado" class="chip-btn chip-estado" onclick="setFilterEstado('alquilado')">
+                            <i class="fas fa-truck-loading" style="font-size: 10px;"></i> Alquilados <span id="chip-count-alquilado" class="chip-badge">29</span>
+                        </button>
+                        <button id="chip-estado-reservado" class="chip-btn chip-estado" onclick="setFilterEstado('reservado')">
+                            <i class="fas fa-clock" style="font-size: 10px;"></i> Reservados <span id="chip-count-reservado" class="chip-badge">5</span>
+                        </button>
+                        <button id="chip-estado-reparacion" class="chip-btn chip-estado" onclick="setFilterEstado('reparacion')">
+                            <i class="fas fa-tools" style="font-size: 10px;"></i> En Taller <span id="chip-count-reparacion" class="chip-badge">5</span>
+                        </button>
+                    </div>
+
+                    <div class="search-box">
+                        <i class="fas fa-search"></i>
+                        <input type="text" id="flota-search-input" placeholder="Buscar por N°, cliente u obra..." oninput="onSearchInput(this.value)">
+                    </div>
+                
+                    <div class="filter-chips-group" style="margin-top: 4px; border-top: 1px solid rgba(255,255,255,0.06); padding-top: 6px; width: 100%;">
+                        <span style="font-size: 11px; font-weight: 700; color: #38bdf8; margin-right: 6px;">PROVEEDOR:</span>
+                        <button id="chip-prov-todos" class="chip-btn chip-prov active" onclick="setFilterProveedor('todos')">
+                            Todos
+                        </button>
+                        <button id="chip-prov-acosta" class="chip-btn chip-prov" onclick="setFilterProveedor('acosta')">
+                            🔵 Acosta Servicios <span id="chip-count-prov-acosta" class="chip-badge" style="background: rgba(2, 132, 199, 0.4); color: #ffffff;">0</span>
+                        </button>
+                        <button id="chip-prov-sg" class="chip-btn chip-prov" onclick="setFilterProveedor('sg')">
+                            ⚙️ SG Montajes <span id="chip-count-prov-sg" class="chip-badge" style="background: rgba(245, 158, 11, 0.4); color: #ffffff;">0</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Indicador resumen de solapa activa -->
+                <div id="flota-solapa-summary" style="margin-bottom: 8px; font-size: 11.5px; color: #38bdf8; display: flex; align-items: center; justify-content: space-between;">
+                    <span id="flota-solapa-summary-text"><i class="fas fa-info-circle"></i> Mostrando todas las unidades de la flota</span>
+                    <button class="btn btn-secondary btn-sm" id="btn-reset-flota-filters" onclick="resetFlotaFilters()" style="padding: 2px 8px; font-size: 10px; display: none;">
+                        <i class="fas fa-undo"></i> Restablecer filtros
+                    </button>
+                </div>
+
+                <div class="table-responsive">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>CÓDIGO</th>
+                                <th>TIPO</th>
+                                <th>MEDIDA</th>
+                                <th>PROVEEDOR</th>
+                                <th>ESTADO</th>
+                                <th>PAGO</th>
+                                <th>TRASLADO</th>
+                                <th>CLIENTE / UBICACIÓN</th>
+                                <th>MANTENIMIENTO</th>
+                                <th>ACCIONES</th>
+                            </tr>
+                        </thead>
+                        <tbody id="flota-table-body"></tbody>
+                    </table>
+                </div>
+            </section>
+
+            <!-- ================= VISTA 3: ALQUILERES & CONTRATOS ================= -->
+            <section id="view-alquileres" class="view-section" style="display: none;">
+                <div style="margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+                    <div style="display: flex; align-items: center; gap: 10px;">
+                        <button class="btn btn-secondary btn-sm" onclick="switchView('dashboard')" style="font-weight: bold; color: #38bdf8; border-color: rgba(56,189,248,0.4);">
+                            <i class="fas fa-arrow-left"></i> Volver
+                        </button>
+                        <h4 style="margin: 0; font-size: 15px; color: var(--warning); display: flex; align-items: center; gap: 8px;">
+                            <i class="fas fa-file-contract"></i> Control de Contratos y Vencimientos de Alquiler
+                        </h4>
+                    </div>
+                    <button class="btn btn-primary btn-sm" onclick="abrirModalAlquiler()">
+                        <i class="fas fa-plus-circle"></i> + Asignar Nuevo Alquiler
+                    </button>
+                </div>
+                <div class="table-responsive">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>CÓDIGO</th>
+                                <th>TIPO</th>
+                                <th>PROVEEDOR</th>
+                                <th>CLIENTE</th>
+                                <th>OBRA / UBICACIÓN</th>
+                                <th>TRASLADO</th>
+                                <th>ENTREGA</th>
+                                <th>RETIRO PROG.</th>
+                                <th>VENCIMIENTO</th>
+                                <th>ACCIONES</th>
+                            </tr>
+                        </thead>
+                        <tbody id="alquileres-table-body"></tbody>
+                    </table>
+                </div>
+            </section>
+
+            <!-- ================= VISTA SEGUIMIENTO & TRAZABILIDAD ================= -->
+            <section id="view-seguimiento" class="view-section" style="display: none;">
+                <!-- Header de la Vista -->
+                <div style="margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+                    <div style="display: flex; align-items: center; gap: 10px;">
+                        <button class="btn btn-secondary btn-sm" onclick="switchView('dashboard')" style="font-weight: bold; color: #38bdf8; border-color: rgba(56,189,248,0.4);">
+                            <i class="fas fa-arrow-left"></i> Volver al Tablero
+                        </button>
+                        <div>
+                            <h4 style="margin: 0; font-size: 16px; color: var(--warning); display: flex; align-items: center; gap: 8px;">
+                                <i class="fas fa-route"></i> Seguimiento & Trazabilidad de Contenedores
+                            </h4>
+                            <span style="font-size: 11.5px; color: #94a3b8;">Control de salidas a cliente, entradas a base, fechas, traslados y proveedor</span>
+                        </div>
+                    </div>
+                    <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                        <button id="btn-nuevo-movimiento-seg" class="btn btn-warning btn-sm" onclick="abrirModalRegistroMovimiento()">
+                            <i class="fas fa-plus-circle"></i> + Registrar Movimiento (Salida / Entrada)
+                        </button>
+                        <button class="btn btn-secondary btn-sm" onclick="exportarSeguimientoExcel()" title="Descargar registro de trazabilidad en Excel">
+                            <i class="fas fa-file-excel" style="color: #10b981;"></i> Exportar Excel
+                        </button>
+                        <button class="btn btn-secondary btn-sm" onclick="renderSeguimientoTable()" title="Actualizar datos">
+                            <i class="fas fa-sync-alt"></i> Actualizar
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Tarjetas Métricas KPI de Seguimiento -->
+                <div class="seguimiento-kpi-grid">
+                    <div class="seguimiento-kpi-card">
+                        <div class="seguimiento-kpi-icon" style="background: rgba(56, 189, 248, 0.15); color: #38bdf8;">
+                            <i class="fas fa-exchange-alt"></i>
+                        </div>
+                        <div class="seguimiento-kpi-info">
+                            <span class="seguimiento-kpi-val" id="kpi-seg-total">0</span>
+                            <span class="seguimiento-kpi-label">Total Movimientos</span>
+                        </div>
+                    </div>
+                    <div class="seguimiento-kpi-card">
+                        <div class="seguimiento-kpi-icon" style="background: rgba(245, 158, 11, 0.15); color: #f59e0b;">
+                            <i class="fas fa-truck-moving"></i>
+                        </div>
+                        <div class="seguimiento-kpi-info">
+                            <span class="seguimiento-kpi-val" id="kpi-seg-salidas">0</span>
+                            <span class="seguimiento-kpi-label">Salidas Activas (En Obra)</span>
+                        </div>
+                    </div>
+                    <div class="seguimiento-kpi-card">
+                        <div class="seguimiento-kpi-icon" style="background: rgba(16, 185, 129, 0.15); color: #10b981;">
+                            <i class="fas fa-warehouse"></i>
+                        </div>
+                        <div class="seguimiento-kpi-info">
+                            <span class="seguimiento-kpi-val" id="kpi-seg-entradas">0</span>
+                            <span class="seguimiento-kpi-label">Entradas a Base Timbúes</span>
+                        </div>
+                    </div>
+                    <div class="seguimiento-kpi-card">
+                        <div class="seguimiento-kpi-icon" style="background: rgba(168, 85, 247, 0.15); color: #c084fc;">
+                            <i class="fas fa-dolly"></i>
+                        </div>
+                        <div class="seguimiento-kpi-info">
+                            <span class="seguimiento-kpi-val" id="kpi-seg-traslados">0</span>
+                            <span class="seguimiento-kpi-label">Con Traslado Adicional</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Barra de Búsqueda y Chips de Filtrado -->
+                <div class="glass-card" style="padding: 10px 14px; margin-bottom: 12px;">
+                    <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap; justify-content: space-between;">
+                        <div style="flex: 1; min-width: 250px; position: relative;">
+                            <i class="fas fa-search" style="position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: #64748b; font-size: 13px;"></i>
+                            <input type="text" id="seguimiento-search-input" class="form-control" placeholder="Buscar por código (ej: OF-01), cliente, obra o proveedor..." oninput="buscarEnSeguimiento(this.value)" style="padding-left: 34px; height: 36px; font-size: 12.5px; border-radius: 6px;">
+                        </div>
+                        <div class="seguimiento-filters-bar" style="margin-bottom: 0;">
+                            <button class="chip-filtro-seguimiento active" data-filter="todos" onclick="filtrarSeguimiento('todos')">
+                                <i class="fas fa-list"></i> Todos
+                            </button>
+                            <button class="chip-filtro-seguimiento" data-filter="salidas" onclick="filtrarSeguimiento('salidas')">
+                                <i class="fas fa-truck-moving"></i> Salidas Activas
+                            </button>
+                            <button class="chip-filtro-seguimiento" data-filter="entradas" onclick="filtrarSeguimiento('entradas')">
+                                <i class="fas fa-warehouse"></i> En Base (Entradas)
+                            </button>
+                            <button class="chip-filtro-seguimiento" data-filter="acosta" onclick="filtrarSeguimiento('acosta')">
+                                <i class="fas fa-cube" style="color: #38bdf8;"></i> Acosta Servicios
+                            </button>
+                            <button class="chip-filtro-seguimiento" data-filter="sg" onclick="filtrarSeguimiento('sg')">
+                                <i class="fas fa-cog" style="color: #fbbf24;"></i> SG Montajes
+                            </button>
+                            <button class="chip-filtro-seguimiento" data-filter="traslado" onclick="filtrarSeguimiento('traslado')">
+                                <i class="fas fa-dolly" style="color: #c084fc;"></i> Con Traslado
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Tabla de Trazabilidad y Seguimiento -->
+                <div class="table-responsive">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>CONTENEDOR</th>
+                                <th>PROVEEDOR</th>
+                                <th>CLIENTE</th>
+                                <th>SALIDA (FECHA & DESTINO)</th>
+                                <th>ENTRADA (FECHA & RECEPCIÓN)</th>
+                                <th>ESTADO</th>
+                                <th>TRASLADO</th>
+                                <th>ACCIONES</th>
+                            </tr>
+                        </thead>
+                        <tbody id="seguimiento-table-body">
+                            <!-- Inyectado dinámicamente por app.js -->
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <!-- ================= VISTA 4: MANTENIMIENTO & TALLER ================= -->
+            <section id="view-mantenimiento" class="view-section" style="display: none;">
+                <div style="margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+                    <div style="display: flex; align-items: center; gap: 10px;">
+                        <button class="btn btn-secondary btn-sm" onclick="switchView('dashboard')" style="font-weight: bold; color: #38bdf8; border-color: rgba(56,189,248,0.4);">
+                            <i class="fas fa-arrow-left"></i> Volver al Tablero
+                        </button>
+                        <h4 style="margin: 0; font-size: 15px; color: var(--warning); display: flex; align-items: center; gap: 8px;">
+                            <i class="fas fa-tools"></i> Tablero de Mantenimiento y Reparaciones de Flota
+                        </h4>
+                    </div>
+                </div>
+                <div id="mantenimiento-cards-container" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px;"></div>
+            </section>
+
+                        <!-- ================= VISTA 5: MAPA DE OBRAS ================= -->
+            <section id="view-mapa" class="view-section" style="display: none;">
+                <div class="glass-card" style="margin-bottom: 12px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+                        <div style="display: flex; align-items: center; gap: 12px;">
+                            <button class="btn btn-secondary btn-sm" onclick="switchView('dashboard')" style="font-weight: bold; color: #38bdf8; border-color: rgba(56,189,248,0.4);">
+                                <i class="fas fa-arrow-left"></i> Volver al Tablero
+                            </button>
+                            <div>
+                                <h4 style="margin: 0; font-size: 15px; color: var(--warning); display: flex; align-items: center; gap: 8px;">
+                                    <i class="fas fa-map-marked-alt"></i> Cartografía y Monitoreo Geográfico de Flota
+                                </h4>
+                                <span style="font-size: 11.5px; color: #94a3b8;">Visualización de unidades en Base Operativa Timbúes y obras activas en todo el país</span>
+                            </div>
+                        </div>
+                        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                            <button class="btn btn-secondary btn-sm" onclick="centrarMapaEnBase()">
+                                <i class="fas fa-warehouse" style="color: #10b981;"></i> Base Timbúes
+                            </button>
+                            <button class="btn btn-secondary btn-sm" onclick="ajustarZoomTodaFlota()">
+                                <i class="fas fa-expand"></i> Ver Toda la Flota
+                            </button>
+                            <button class="btn btn-primary btn-sm" onclick="abrirModalAsignarAlquilerDashboard()">
+                                <i class="fas fa-handshake"></i> + Asignar Alquiler
+                            </button>
+                        </div>
+                    </div>
+                    <!-- Referencia de Colores e Íconos en el Mapa -->
+                    <div style="display: flex; gap: 16px; align-items: center; margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.08); font-size: 11.5px; flex-wrap: wrap;">
+                        <!-- Empresa / Color de Pin -->
+                        <div style="display: flex; gap: 10px; align-items: center; padding-right: 14px; border-right: 1px solid rgba(255,255,255,0.15); flex-wrap: wrap;">
+                            <strong style="color: #94a3b8; font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px;">Empresa:</strong>
+                            <span style="display: inline-flex; align-items: center; gap: 5px; font-weight: 700; color: #fbbf24;">
+                                <span style="width: 14px; height: 14px; border-radius: 50%; background: #f59e0b; border: 2px solid #ffffff; box-shadow: 0 2px 5px rgba(0,0,0,0.5); display: inline-block;"></span>
+                                ACOSTA SERVICIOS (Amarillo)
+                            </span>
+                            <span style="display: inline-flex; align-items: center; gap: 5px; font-weight: 700; color: #38bdf8;">
+                                <span style="width: 14px; height: 14px; border-radius: 50%; background: #0284c7; border: 2px solid #ffffff; box-shadow: 0 2px 5px rgba(0,0,0,0.5); display: inline-block;"></span>
+                                SG MONTAJES (Azul)
+                            </span>
+                            <span style="display: inline-flex; align-items: center; gap: 5px; font-weight: 700; color: #10b981;">
+                                <span style="width: 14px; height: 14px; border-radius: 50%; background: #10b981; border: 2px solid #F3B229; box-shadow: 0 2px 5px rgba(0,0,0,0.5); display: inline-flex; align-items: center; justify-content: center; font-size: 7.5px; color: white;"><i class="fa-solid fa-warehouse"></i></span>
+                                Base Central Timbúes
+                            </span>
+                        </div>
+                        <!-- Ícono Interior según Estado -->
+                        <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+                            <strong style="color: #94a3b8; font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px;">Íconos de Estado:</strong>
+                            <span style="display: inline-flex; align-items: center; gap: 5px; color: #e2e8f0; font-weight: 600; background: rgba(255,255,255,0.06); padding: 3px 8px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.1);">
+                                <i class="fa-solid fa-helmet-safety fa-hard-hat" style="color: #38bdf8;"></i> ⛑️ Casco: Alquilado en obra
+                            </span>
+                            <span style="display: inline-flex; align-items: center; gap: 5px; color: #e2e8f0; font-weight: 600; background: rgba(255,255,255,0.06); padding: 3px 8px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.1);">
+                                <i class="fa-solid fa-box" style="color: #10b981;"></i> 📦 Caja: Disponible en base
+                            </span>
+                            <span style="display: inline-flex; align-items: center; gap: 5px; color: #e2e8f0; font-weight: 600; background: rgba(255,255,255,0.06); padding: 3px 8px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.1);">
+                                <i class="fa-solid fa-wrench fa-tools" style="color: #f43f5e;"></i> 🔧 Herramientas: En taller / mantenimiento
+                            </span>
+                            <span style="display: inline-flex; align-items: center; gap: 5px; color: #e2e8f0; font-weight: 600; background: rgba(255,255,255,0.06); padding: 3px 8px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.1);">
+                                <i class="fa-solid fa-clock" style="color: #fbbf24;"></i> ⏰ Reloj: Reservado
+                            </span>
+                        </div>
+                    </div>
+                </div>
+                <div id="map-container"></div>
+            </section>
+
+            <!-- ================= VISTA 6: CONFIGURACIÓN ================= -->
+            <section id="view-configuracion" class="view-section" style="display: none;">
+                <div style="margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+                    <div style="display: flex; align-items: center; gap: 12px;">
+                        <button class="btn btn-secondary btn-sm" onclick="switchView('dashboard')" style="font-weight: bold; color: #38bdf8; border-color: rgba(56,189,248,0.4);">
+                            <i class="fas fa-arrow-left"></i> Volver al Tablero
+                        </button>
+                        <div>
+                            <h3 style="margin: 0; font-size: 17px; color: var(--warning); display: flex; align-items: center; gap: 8px;">
+                                <i class="fas fa-cog"></i> Configuración del Sistema
+                            </h3>
+                            <p style="font-size: 11.5px; color: #94a3b8; margin: 0;">Administre usuarios, datos de la empresa y copias de seguridad.</p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Subtabs de Configuración -->
+                <div class="subtabs-bar">
+                    <button id="config-subtab-usuarios" class="subtab-btn config-subtab-btn active" onclick="switchConfigSubTab('usuarios')">
+                        <i class="fas fa-users-cog"></i> 1. Usuarios y Accesos
+                    </button>
+                    <button id="config-subtab-parametros" class="subtab-btn config-subtab-btn" onclick="switchConfigSubTab('parametros')">
+                        <i class="fas fa-building"></i> 2. Datos de Empresa & Depósito
+                    </button>
+                    <button id="config-subtab-backups" class="subtab-btn config-subtab-btn" onclick="switchConfigSubTab('backups')">
+                        <i class="fas fa-database"></i> 3. Respaldos & Base de Datos
+                    </button>
+                </div>
+
+                <!-- Subpane 1: Usuarios -->
+                <div id="config-pane-usuarios" class="config-subtab-pane">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+                        <h4 style="margin: 0; font-size: 14px; color: #ffffff;">Usuarios Autorizados</h4>
+                        <button class="btn btn-primary btn-sm" onclick="abrirModalNuevoUsuario()">
+                            <i class="fas fa-user-plus"></i> + Nuevo Usuario
+                        </button>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>USUARIO</th>
+                                    <th>NOMBRE / DESCRIPCIÓN</th>
+                                    <th>EMAIL</th>
+                                    <th>ROL</th>
+                                    <th>ACCIONES</th>
+                                </tr>
+                            </thead>
+                            <tbody id="config-usuarios-table-body"></tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Subpane 2: Parámetros -->
+                <div id="config-pane-parametros" class="config-subtab-pane" style="display: none;">
+                    <div class="glass-card" style="max-width: 700px;">
+                        <form onsubmit="guardarParametrosEmpresa(event)">
+                            <div class="form-row">
+                                <div class="form-group">
+                                    <label>Razón Social</label>
+                                    <input type="text" id="cfg-empresa" required>
+                                </div>
+                                <div class="form-group">
+                                    <label>C.U.I.T.</label>
+                                    <input type="text" id="cfg-cuit" required>
+                                </div>
+                            </div>
+                            <div class="form-row">
+                                <div class="form-group">
+                                    <label>Condición I.V.A.</label>
+                                    <input type="text" id="cfg-iva">
+                                </div>
+                                <div class="form-group">
+                                    <label>Depósito Principal</label>
+                                    <input type="text" id="cfg-deposito">
+                                </div>
+                            </div>
+                            <div class="form-group">
+                                <label>Dirección del Depósito / Base</label>
+                                <input type="text" id="cfg-direccion">
+                            </div>
+                            <div class="form-row">
+                                <div class="form-group">
+                                    <label>Email de Notificaciones</label>
+                                    <input type="email" id="cfg-email">
+                                </div>
+                                <div class="form-group">
+                                    <label>Teléfono</label>
+                                    <input type="text" id="cfg-telefono">
+                                </div>
+                            </div>
+                            <div style="display: flex; justify-content: flex-end; margin-top: 10px;">
+                                <button type="submit" class="btn btn-primary">Guardar Parámetros</button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+
+                <!-- Subpane 3: Supabase Cloud & Backups -->
+                <div id="config-pane-backups" class="config-subtab-pane" style="display: none;">
+                    <div style="display: flex; flex-direction: column; gap: 14px; max-width: 650px;">
+                        <!-- Tarjeta Supabase Cloud -->
+                        <div class="glass-card" style="border: 1px solid rgba(16, 185, 129, 0.4); background: rgba(15, 23, 42, 0.85);">
+                            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+                                <h4 style="margin: 0; font-size: 15px; color: #10b981; display: flex; align-items: center; gap: 8px;">
+                                    <i class="fas fa-cloud"></i> Base de Datos Supabase (PostgreSQL Cloud)
+                                </h4>
+                                <span id="supabase-panel-status-pill" class="badge-estado badge-alquilado" style="font-size: 11px;">
+                                    🟢 Conectado
+                                </span>
+                            </div>
+                            <p style="font-size: 12px; color: #cbd5e1; margin-bottom: 12px; line-height: 1.5;">
+                                Todos los contenedores, contratos, salidas, entradas, clientes y proveedores se registran y sincronizan directamente con la base de datos central de <strong>Supabase</strong> en tiempo real.
+                            </p>
+                            <div style="background: rgba(0, 0, 0, 0.35); border-radius: 6px; padding: 10px; margin-bottom: 14px; font-family: monospace; font-size: 11px; color: #94a3b8;">
+                                <div><strong style="color: #38bdf8;">URL:</strong> https://amkkuwgatjcbiyrykuoy.supabase.co</div>
+                                <div style="margin-top: 4px;"><strong style="color: #38bdf8;">Tablas:</strong> contenedores, seguimiento_contenedores, usuarios, configuracion, eventos</div>
+                                <div style="margin-top: 4px;"><strong style="color: #38bdf8;">Última Sync:</strong> <span id="supabase-last-sync-time" style="color: #ffffff;">Al cargar la página</span></div>
+                            </div>
+                            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                                <button class="btn btn-primary" onclick="sincronizarManualmenteConSupabase()" style="font-weight: bold;">
+                                    <i class="fas fa-sync-alt"></i> Sincronizar Ahora (Nube ⇄ Local)
+                                </button>
+                                <button class="btn btn-warning" onclick="subirFlotaCompletaASupabase(true)" style="font-weight: bold;">
+                                    <i class="fas fa-cloud-upload-alt"></i> Subir Todo a Supabase
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Tarjeta Backups Locales y Resguardo -->
+                        <div class="glass-card">
+                            <h4 style="margin: 0 0 10px 0; font-size: 14px; color: var(--warning);">
+                                <i class="fas fa-file-archive"></i> Copias de Seguridad Locales
+                            </h4>
+                            <p style="font-size: 12px; color: #94a3b8; margin-bottom: 14px;">Descargue un archivo de respaldo con toda la flota, contratos, usuarios y configuraciones para resguardo offline.</p>
+                            
+                            <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                                <button class="btn btn-secondary" onclick="exportarBackupJSON()">
+                                    <i class="fas fa-download"></i> Descargar Backup JSON
+                                </button>
+                                <button class="btn btn-secondary" onclick="descargarScriptSQLSupabase()" title="Descargar script SQL para Supabase">
+                                    <i class="fas fa-file-code" style="color: #38bdf8;"></i> Descargar SQL Supabase
+                                </button>
+                                <button class="btn btn-danger" onclick="restaurarDatosOriginales()">
+                                    <i class="fas fa-undo"></i> Restaurar 50 Originales
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+        </main>
+    </div>
+
+    <!-- ================= TORRE DE CONTROL & LIVE FEED OPERATIVO ================= -->
+    <div id="drawer-backdrop" onclick="toggleTorreControl(false)"></div>
+
+    <aside id="drawer-torre-control" class="torre-control-drawer">
+        <!-- Header del Drawer -->
+        <div class="torre-header">
+            <div style="display: flex; align-items: center; gap: 8px;">
+                <div class="torre-header-icon">
+                    <i class="fas fa-tower-broadcast" style="color: #38bdf8;"></i>
+                </div>
+                <div>
+                    <h4 style="margin: 0; font-size: 14px; color: #ffffff; display: flex; align-items: center; gap: 6px;">
+                        Torre de Control <span class="badge-estado badge-alquilado" style="font-size: 9px; padding: 2px 5px;">EN VIVO</span>
+                    </h4>
+                    <span style="font-size: 10.5px; color: #94a3b8;">Centro operativo y colaboración de flota</span>
+                </div>
+            </div>
+            <button class="modal-close" onclick="toggleTorreControl(false)" style="color: #cbd5e1;">✕</button>
+        </div>
+
+        <!-- Subtabs de la Torre -->
+        <div class="torre-subtabs-bar">
+            <button id="torre-tab-feed" class="torre-subtab-btn active" onclick="switchTorreTab('feed')">
+                <i class="fas fa-stream"></i> Novedades Flota
+            </button>
+            <button id="torre-tab-pings" class="torre-subtab-btn" onclick="switchTorreTab('pings')">
+                <i class="fas fa-bullhorn"></i> Pings de Turno <span id="torre-pings-tab-count" class="solapa-badge" style="display: none; font-size: 9px; padding: 1px 5px;">0</span>
+            </button>
+            <button id="torre-tab-equipo" class="torre-subtab-btn" onclick="switchTorreTab('equipo')">
+                <i class="fas fa-user-clock"></i> Operadores
+            </button>
+        </div>
+
+        <!-- Panel 1: Live Operational Feed -->
+        <div id="torre-pane-feed" class="torre-pane active">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                <span style="font-size: 11px; font-weight: 700; color: #94a3b8; text-transform: uppercase;">
+                    <i class="fas fa-clock"></i> Registro de Actividad en Vivo:
+                </span>
+                <button class="btn btn-secondary btn-sm" onclick="limpiarBitacoraEventos()" style="padding: 1px 6px; font-size: 10px;" title="Limpiar historial antiguo">
+                    Limpiar
+                </button>
+            </div>
+            <div id="torre-live-events-list" class="torre-events-container">
+                <!-- Eventos inyectados dinámicamente -->
+            </div>
+        </div>
+
+        <!-- Panel 2: Pings & Avisos de Turno -->
+        <div id="torre-pane-pings" class="torre-pane" style="display: none;">
+            <!-- Formulario para emitir nuevo Ping o Audio de Despacho -->
+            <form onsubmit="publicarNuevoPing(event)" class="torre-ping-form">
+                <div style="margin-bottom: 6px;">
+                    <textarea id="ping-input-text" rows="2" placeholder="Publicar aviso, despacho urgente o mención (@C-101)..."></textarea>
+                </div>
+                
+                <!-- Barra activa mientras se graba un audio de voz -->
+                <div id="ping-recording-bar" class="audio-recorder-bar" style="display: none;">
+                    <div class="rec-pulse-dot"></div>
+                    <span style="font-weight: 700; color: #ef4444; font-size: 11.5px;">GRABANDO MENSAJE DE VOZ...</span>
+                    <span id="ping-rec-timer" style="font-family: monospace; font-size: 12px; color: #ffffff; margin-left: auto;">00:00</span>
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="cancelarGrabacionAudio()" style="padding: 2px 6px; font-size: 10px;" title="Descartar">✕</button>
+                    <button type="button" class="btn btn-success btn-sm" onclick="finalizarYEnviarAudio()" style="padding: 2px 8px; font-size: 11px; font-weight: bold;"><i class="fas fa-check"></i> Enviar</button>
+                </div>
+
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px;">
+                    <select id="ping-input-categoria" style="padding: 4px 8px; font-size: 11px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.15); background: #0f172a; color: #fff;">
+                        <option value="info">ℹ️ Información</option>
+                        <option value="urgente">⚡ Urgente</option>
+                        <option value="despacho">🚚 Despacho</option>
+                        <option value="taller">🔧 Taller</option>
+                    </select>
+
+                    <div style="display: flex; gap: 6px;">
+                        <button type="button" id="btn-record-ping-audio" class="btn btn-secondary btn-sm" onclick="iniciarGrabacionAudio()" style="border-color: rgba(239, 68, 68, 0.5); color: #f87171;" title="Grabar audio de despacho">
+                            <i class="fas fa-microphone"></i> Audio
+                        </button>
+                        <button type="submit" class="btn btn-primary btn-sm" style="font-weight: bold;">
+                            <i class="fas fa-paper-plane"></i> Enviar
+                        </button>
+                    </div>
+                </div>
+            </form>
+
+            <div style="display: flex; justify-content: space-between; align-items: center; margin: 10px 0 6px 0;">
+                <div style="font-size: 11px; font-weight: 700; color: #94a3b8; text-transform: uppercase;">
+                    <i class="fas fa-bullhorn"></i> Muro de Pings y Novedades:
+                </div>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="probarAltavozSistema()" style="font-size: 10.5px; padding: 2px 7px; border-color: rgba(56, 189, 248, 0.4); color: #38bdf8;" title="Verificar que el altavoz del equipo suena">
+                    <i class="fas fa-volume-up"></i> Probar Sonido
+                </button>
+            </div>
+            <div id="torre-pings-list" class="torre-events-container">
+                <!-- Pings inyectados dinámicamente -->
+            </div>
+        </div>
+
+        <!-- Panel 3: Operadores & Presencia Detallada -->
+        <div id="torre-pane-equipo" class="torre-pane" style="display: none;">
+            <div style="font-size: 11px; font-weight: 700; color: #94a3b8; text-transform: uppercase; margin-bottom: 8px;">
+                <i class="fas fa-users-viewfinder"></i> Actividad del Equipo en Tiempo Real:
+            </div>
+            <div id="torre-equipo-list" class="torre-events-container">
+                <!-- Inyectado dinámicamente -->
+            </div>
+        </div>
+    </aside>
+
+    <!-- ================= MODALES ================= -->
+
+    <!-- Modal: Formulario Alta / Edición de Contenedor -->
+        <!-- Modal: Asignar Nuevo Alquiler / Contrato -->
+    <div id="modal-alquiler" class="modal-overlay" style="display: none;">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h4 id="modal-alquiler-title"><i class="fas fa-handshake" style="color: var(--warning);"></i> Asignar Contrato de Alquiler</h4>
+                <button class="modal-close" onclick="cerrarModales()">✕</button>
+            </div>
+            <form onsubmit="guardarAlquilerForm(event)">
+                <input type="hidden" id="alquiler-form-code-hidden">
+                <div class="form-row">
+                    <div class="form-group" style="flex: 1.5;">
+                        <label>Contenedor a Asignar *</label>
+                        <select id="alquiler-form-code" onchange="onAlquilerSelectContainer(this.value)" required>
+                            <!-- Opciones cargadas dinámicamente -->
+                        </select>
+                    </div>
+                    <div class="form-group" style="flex: 1;">
+                        <label>Tipo & Medida</label>
+                        <input type="text" id="alquiler-form-tipo-medida" readonly style="background: rgba(0,0,0,0.3); color: #38bdf8; font-weight: bold; border-color: rgba(56, 189, 248, 0.3);">
+                    </div>
+                </div>
+
+                <!-- Proveedor Emisor con Atajo F6 -->
+                <div class="form-row" style="background: rgba(30, 41, 59, 0.6); padding: 10px 12px; border-radius: 8px; border: 1px solid rgba(56, 189, 248, 0.3); align-items: center; margin-bottom: 12px;">
+                    <div class="form-group" style="flex: 1.5; margin-bottom: 0;">
+                        <label style="display: flex; justify-content: space-between; align-items: center;">
+                            <span><i class="fas fa-building" style="color: #38bdf8;"></i> Proveedor Emisor (Sale de):</span>
+                            <span style="font-size: 11px; background: #0284c7; color: white; padding: 2px 6px; border-radius: 4px; font-weight: bold; cursor: pointer;" onclick="toggleProveedorAlquiler()" title="Presioná F6 para alternar">
+                                <kbd style="font-family: monospace;">F6</kbd> Alternar
+                            </span>
+                        </label>
+                        <select id="alquiler-form-proveedor" onchange="onProveedorAlquilerChange(this.value)" style="font-weight: 700; color: #f8fafc; font-size: 13px;">
+                            <option value="ACOSTA SERVICIOS SRL" selected>🟡 ACOSTA SERVICIOS SRL (Timbúes)</option>
+                            <option value="SG MONTAJES SRL">🔵 SG MONTAJES SRL (Timbúes)</option>
+                        </select>
+                    </div>
+                    <div id="alquiler-proveedor-badge-preview" style="flex: 1; padding: 6px 10px; border-radius: 6px; background: rgba(245, 158, 11, 0.2); border: 1px dashed #f59e0b; text-align: center; font-size: 11.5px; font-weight: 800; color: #fbbf24;">
+                        🟡 ACOSTA SERVICIOS SRL
+                    </div>
+                </div>
+
+                <div class="form-row">
+                    <div class="form-group" style="flex: 1;">
+                        <label>Cliente / Razón Social Contratista *</label>
+                        <input type="text" id="alquiler-form-cliente" required placeholder="Ej: Techint, YPF, Cargill, Dreyfus...">
+                    </div>
+                    <div class="form-group" style="flex: 1.2;">
+                        <label>Ubicación / Obra / Destino *</label>
+                        <div style="display: flex; gap: 8px;">
+                            <input type="text" id="alquiler-form-ubicacion" required placeholder="Ej: San Lorenzo, Rosario, Cargill..." onkeydown="if(event.key==='Enter'){event.preventDefault();buscarUbicacionEnModalAlquiler();}">
+                            <button type="button" class="btn btn-secondary btn-sm" onclick="buscarUbicacionEnModalAlquiler()" style="white-space: nowrap; font-weight: bold; color: #38bdf8; border-color: rgba(56,189,248,0.4);">
+                                <i class="fas fa-search-location"></i> Buscar
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Mini Mapa Selector para Ubicación de Alquiler / Obra -->
+                <div style="margin-bottom: 12px; background: rgba(15, 23, 42, 0.6); padding: 8px; border-radius: 8px; border: 1px solid rgba(56, 189, 248, 0.25);">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                        <span style="font-size: 11px; color: #94a3b8; display: flex; align-items: center; gap: 5px;">
+                            <i class="fas fa-map-marker-alt" style="color: #38bdf8;"></i> <strong>Ubicación de la Obra en el Mapa:</strong> (Clic o arrastre el pin para fijar el destino exacto)
+                        </span>
+                        <span id="alquiler-form-coords-badge" style="font-size: 10.5px; font-family: monospace; color: #38bdf8; background: rgba(56,189,248,0.15); padding: 1px 6px; border-radius: 4px; border: 1px solid rgba(56,189,248,0.3);">
+                            -32.6642, -60.7932
+                        </span>
+                    </div>
+                    <div id="alquiler-form-map" style="height: 150px; width: 100%; border-radius: 6px; border: 1px solid rgba(255,255,255,0.15); overflow: hidden; background: #0f172a;"></div>
+                    <input type="hidden" id="alquiler-form-lat" value="-32.6642">
+                    <input type="hidden" id="alquiler-form-lng" value="-60.7932">
+                </div>
+
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Fecha de Entrega / Despacho *</label>
+                        <input type="date" id="alquiler-form-entrega" required>
+                    </div>
+                    <div class="form-group">
+                        <label>Fecha Estimada de Retiro / Vencimiento *</label>
+                        <input type="date" id="alquiler-form-retiro" required>
+                    </div>
+                </div>
+
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Monto Canon Mensual ($ ARS)</label>
+                        <input type="text" id="alquiler-form-monto" placeholder="Ej: $ 250.000">
+                    </div>
+                    <div class="form-group">
+                        <label>Estado de Cobranza Inicial</label>
+                        <select id="alquiler-form-pago">
+                            <option value="al_dia">Al Día</option>
+                            <option value="pendiente">Pendiente</option>
+                        </select>
+                    </div>
+                </div>
+
+                <!-- Traslado Adicional Selector Desplegable -->
+                <div class="form-group" style="margin-bottom: 12px; background: rgba(15, 23, 42, 0.4); padding: 10px 12px; border-radius: 8px; border: 1px solid rgba(56, 189, 248, 0.2);">
+                    <div style="display: flex; justify-content: space-between; align-items: center;">
+                        <label style="margin-bottom: 0; font-weight: 600; color: #e2e8f0; display: flex; align-items: center; gap: 6px;">
+                            <i class="fas fa-truck-moving" style="color: #38bdf8;"></i> ¿Traslado adicional?
+                        </label>
+                        <select id="alquiler-form-traslado" onchange="onAlquilerTrasladoChange(this.value)" style="width: 110px; font-weight: 700; background: rgba(30, 41, 59, 0.9); border: 1px solid rgba(56, 189, 248, 0.4); color: #ffffff; border-radius: 6px; padding: 5px 8px;">
+                            <option value="no" selected>No</option>
+                            <option value="si">Sí</option>
+                        </select>
+                    </div>
+                    <div id="alquiler-form-traslado-desplegable" style="display: none; margin-top: 10px; padding-top: 10px; border-top: 1px dashed rgba(56, 189, 248, 0.25);">
+                        <div class="form-row" style="margin-bottom: 0;">
+                            <div class="form-group" style="flex: 1; margin-bottom: 0;">
+                                <label style="font-size: 11.5px; color: #94a3b8;">¿Cuánto sale? (Monto Traslado)</label>
+                                <input type="text" id="alquiler-form-traslado-monto" placeholder="Ej: $ 50.000">
+                            </div>
+                            <div class="form-group" style="flex: 1; margin-bottom: 0;">
+                                <label style="font-size: 11.5px; color: #94a3b8;">Horas de carga / traslado</label>
+                                <input type="text" id="alquiler-form-traslado-horas" placeholder="Ej: 4 hs">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label>Observaciones de Entrega / Equipamiento</label>
+                    <textarea id="alquiler-form-obs" rows="2" placeholder="Ej: Entregado con 2 llaves, aire acondicionado split probado, tablero térmico OK."></textarea>
+                </div>
+
+                <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; flex-wrap: wrap;">
+                    <button type="button" class="btn btn-secondary" onclick="cerrarModales()">Cancelar</button>
+                    <button type="submit" class="btn btn-primary">
+                        <i class="fas fa-check-circle"></i> Guardar Alquiler
+                    </button>
+                    <button type="button" class="btn btn-success" onclick="guardarAlquilerYEmitirRemito(event)">
+                        <i class="fas fa-file-invoice"></i> Guardar y Emitir Remito PDF
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <div id="modal-contenedor-form" class="modal-overlay" style="display: none;">
+        <div class="modal-content" style="max-width: 580px;">
+            <div class="modal-header">
+                <h4 id="modal-form-title"><i class="fas fa-box" style="color: var(--warning);"></i> Alta de Nuevo Contenedor</h4>
+                <button class="modal-close" onclick="cerrarModales()">✕</button>
+            </div>
+            <form onsubmit="guardarContenedorForm(event)">
+                <div class="form-row">
+                    <div class="form-group" style="flex: 1;">
+                        <label>Código de Unidad *</label>
+                        <input type="text" id="form-cont-code" required placeholder="Ej: C-151">
+                    </div>
+                    <div class="form-group" style="flex: 1.2;">
+                        <label>Tipo de Contenedor *</label>
+                        <select id="form-cont-tipo">
+                            <option value="Oficina">Oficina</option>
+                            <option value="Pañol">Pañol</option>
+                            <option value="Comedor">Comedor</option>
+                            <option value="Vestuario">Vestuario</option>
+                        </select>
+                    </div>
+                    <div class="form-group" style="flex: 1;">
+                        <label>Medida *</label>
+                        <select id="form-cont-medida">
+                            <option value="10'">10' Pies</option>
+                            <option value="20'" selected>20' Pies</option>
+                            <option value="40'">40' Pies</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="form-row">
+                    <div class="form-group" style="flex: 1.4;">
+                        <label>Empresa Propietaria / Proveedor *</label>
+                        <select id="form-cont-proveedor" onchange="if(window.updateFormPinColor) window.updateFormPinColor();">
+                            <option value="ACOSTA SERVICIOS SRL" selected>🟡 ACOSTA SERVICIOS SRL (Timbúes)</option>
+                            <option value="SG MONTAJES SRL">🔵 SG MONTAJES SRL (Timbúes)</option>
+                        </select>
+                    </div>
+                    <div class="form-group" style="flex: 1;">
+                        <label>Estado Inicial</label>
+                        <select id="form-cont-estado">
+                            <option value="empresa" selected>En Base (Disponible)</option>
+                            <option value="reparacion">En Taller / Mantenimiento</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="form-group" style="margin-bottom: 8px;">
+                    <label>Ubicación Actual / Base Operativa *</label>
+                    <div style="display: flex; gap: 8px;">
+                        <input type="text" id="form-cont-ubicacion" required placeholder="Ej: Base Operativa — Timbúes, o San Lorenzo, Rosario..." onkeydown="if(event.key==='Enter'){event.preventDefault();buscarUbicacionEnModalMapa();}">
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="buscarUbicacionEnModalMapa()" style="white-space: nowrap; font-weight: bold; color: #38bdf8; border-color: rgba(56,189,248,0.4);">
+                            <i class="fas fa-search-location"></i> Buscar
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Mini Mapa Selector Interactivo -->
+                <div style="margin-bottom: 12px; background: rgba(15, 23, 42, 0.6); padding: 8px; border-radius: 8px; border: 1px solid rgba(56, 189, 248, 0.25);">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                        <span style="font-size: 11px; color: #94a3b8; display: flex; align-items: center; gap: 5px;">
+                            <i class="fas fa-map-marker-alt" style="color: #10b981;"></i> <strong>Punto en el Mapa:</strong> (Clic o arrastre el pin para fijar posición exacta)
+                        </span>
+                        <span id="form-cont-coords-badge" style="font-size: 10.5px; font-family: monospace; color: #38bdf8; background: rgba(56,189,248,0.15); padding: 1px 6px; border-radius: 4px; border: 1px solid rgba(56,189,248,0.3);">
+                            -32.6642, -60.7932
+                        </span>
+                    </div>
+                    <div id="form-cont-map" style="height: 160px; width: 100%; border-radius: 6px; border: 1px solid rgba(255,255,255,0.15); overflow: hidden; background: #0f172a;"></div>
+                    <input type="hidden" id="form-cont-lat" value="-32.6642">
+                    <input type="hidden" id="form-cont-lng" value="-60.7932">
+                </div>
+
+                <!-- Traslado Adicional Selector Desplegable -->
+                <div class="form-group" style="margin-bottom: 12px; background: rgba(15, 23, 42, 0.4); padding: 10px 12px; border-radius: 8px; border: 1px solid rgba(56, 189, 248, 0.2);">
+                    <div style="display: flex; justify-content: space-between; align-items: center;">
+                        <label style="margin-bottom: 0; font-weight: 600; color: #e2e8f0; display: flex; align-items: center; gap: 6px;">
+                            <i class="fas fa-truck-moving" style="color: #38bdf8;"></i> ¿Traslado adicional?
+                        </label>
+                        <select id="form-cont-traslado" onchange="onTrasladoChange(this.value)" style="width: 110px; font-weight: 700; background: rgba(30, 41, 59, 0.9); border: 1px solid rgba(56, 189, 248, 0.4); color: #ffffff; border-radius: 6px; padding: 5px 8px;">
+                            <option value="no" selected>No</option>
+                            <option value="si">Sí</option>
+                        </select>
+                    </div>
+                    <div id="form-cont-traslado-desplegable" style="display: none; margin-top: 10px; padding-top: 10px; border-top: 1px dashed rgba(56, 189, 248, 0.25);">
+                        <div class="form-row" style="margin-bottom: 0;">
+                            <div class="form-group" style="flex: 1; margin-bottom: 0;">
+                                <label style="font-size: 11.5px; color: #94a3b8;">¿Cuánto sale? (Monto de Traslado)</label>
+                                <input type="text" id="form-cont-traslado-monto" placeholder="Ej: $ 50.000">
+                            </div>
+                            <div class="form-group" style="flex: 1; margin-bottom: 0;">
+                                <label style="font-size: 11.5px; color: #94a3b8;">Horas de carga / traslado</label>
+                                <input type="text" id="form-cont-traslado-horas" placeholder="Ej: 4 hs">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label>Equipamiento / Observaciones Iniciales</label>
+                    <textarea id="form-cont-obs" rows="2" placeholder="Ej: Unidad nueva ingresada a flota, aire split instalado, tablero térmico certificado, pintura impecable."></textarea>
+                </div>
+
+                <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px;">
+                    <button type="button" class="btn btn-secondary" onclick="cerrarModales()">Cancelar</button>
+                    <button type="submit" class="btn btn-primary">
+                        <i class="fas fa-plus-circle"></i> Guardar en Flota
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Modal: Ficha Técnica -->
+    <div id="modal-ficha-viewer" class="modal-overlay" style="display: none;">
+        <div class="modal-content modal-large">
+            <div class="modal-header">
+                <h4><i class="fas fa-info-circle"></i> Ficha Técnica de la Unidad</h4>
+                <button class="modal-close" onclick="cerrarModales()">✕</button>
+            </div>
+            <div id="ficha-viewer-body"></div>
+        </div>
+    </div>
+
+    <!-- Modal: Prórroga de Alquiler -->
+    <div id="modal-prorroga" class="modal-overlay" style="display: none;">
+        <div class="modal-content" style="max-width: 420px;">
+            <div class="modal-header">
+                <h4><i class="fas fa-hourglass-half"></i> Prórroga de Contrato</h4>
+                <button class="modal-close" onclick="cerrarModales()">✕</button>
+            </div>
+            <input type="hidden" id="prorroga-code">
+            <div class="form-group">
+                <label>Fecha de Retiro Actual</label>
+                <input type="date" id="prorroga-actual" disabled style="opacity: 0.7;">
+            </div>
+            <div class="form-group">
+                <label>Nueva Fecha de Retiro / Vencimiento</label>
+                <input type="date" id="prorroga-nueva" required>
+            </div>
+            <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px;">
+                <button class="btn btn-secondary" onclick="cerrarModales()">Cancelar</button>
+                <button class="btn btn-warning" onclick="guardarProrroga()">Confirmar Prórroga</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal: Mantenimiento -->
+    <div id="modal-mantenimiento-form" class="modal-overlay" style="display: none;">
+        <div class="modal-content" style="max-width: 480px;">
+            <div class="modal-header">
+                <h4 id="mant-title"><i class="fas fa-tools"></i> Mantenimiento</h4>
+                <button class="modal-close" onclick="cerrarModales()">✕</button>
+            </div>
+            <input type="hidden" id="mant-code">
+            <div style="margin-bottom: 12px;">
+                <label style="font-size: 11px; font-weight: bold; color: #94a3b8;">Tareas Actuales:</label>
+                <div id="mant-lista-actual" style="margin-top: 6px;"></div>
+            </div>
+            <div class="form-group">
+                <label>Nueva Tarea de Reparación / Mantenimiento</label>
+                <div style="display: flex; gap: 6px;">
+                    <input type="text" id="mant-nueva-tarea" placeholder="Ej: Sellar filtración de techo, pintura...">
+                    <button type="button" class="btn btn-primary" onclick="agregarTareaMantenimiento()">Agregar</button>
+                </div>
+            </div>
+            <div style="display: flex; justify-content: flex-end; margin-top: 14px;">
+                <button class="btn btn-secondary" onclick="cerrarModales()">Cerrar</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal: Usuario Form -->
+    <div id="modal-usuario-form" class="modal-overlay" style="display: none;">
+        <div class="modal-content" style="max-width: 450px;">
+            <div class="modal-header">
+                <h4><i class="fas fa-user-shield"></i> Credencial de Usuario</h4>
+                <button class="modal-close" onclick="cerrarModales()">✕</button>
+            </div>
+            <form onsubmit="guardarUsuarioForm(event)">
+                <input type="hidden" id="user-form-id">
+                <div class="form-group">
+                    <label>Usuario (Login)</label>
+                    <input type="text" id="user-form-username" required placeholder="Ej: melani, juan, etc.">
+                </div>
+                <div class="form-group">
+                    <label>Contraseña</label>
+                    <input type="password" id="user-form-password" placeholder="••••••••">
+                </div>
+                <div class="form-group">
+                    <label>Nombre y Apellido</label>
+                    <input type="text" id="user-form-nombre" placeholder="Ej: Melani Grandi">
+                </div>
+                <div class="form-group">
+                    <label>Correo Electrónico</label>
+                    <input type="email" id="user-form-email" placeholder="usuario@sgmontajes.com.ar">
+                </div>
+                <div class="form-group">
+                    <label style="color: #38bdf8; font-weight: 700; margin-bottom: 6px; display: block;">Permisos Asignados en Contenedores & Flota</label>
+                    <div style="font-size: 11px; color: #94a3b8; margin-bottom: 8px;">
+                        Seleccione exactamente qué acciones puede ver y realizar este usuario:
+                    </div>
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; background: rgba(15,23,42,0.7); padding: 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.12);">
+                        <label style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #f8fafc; cursor: pointer;">
+                            <input type="checkbox" id="user-perm-ver-flota" value="ver_flota"> 📊 Ver Flota y Tablero
+                        </label>
+                        <label style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #f8fafc; cursor: pointer;">
+                            <input type="checkbox" id="user-perm-editar-flota" value="editar_flota"> ➕ Alta y Editar Unidades
+                        </label>
+                        <label style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #f8fafc; cursor: pointer;">
+                            <input type="checkbox" id="user-perm-alquileres" value="editar_alquileres"> 💼 Gestionar Alquileres
+                        </label>
+                        <label style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #f8fafc; cursor: pointer;">
+                            <input type="checkbox" id="user-perm-seguimiento" value="editar_seguimiento"> 🚚 Seguimiento (Salidas/Entradas)
+                        </label>
+                        <label style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #f8fafc; cursor: pointer;">
+                            <input type="checkbox" id="user-perm-taller" value="editar_taller"> 🛠️ Taller y Reparaciones
+                        </label>
+                        <label style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #f8fafc; cursor: pointer;">
+                            <input type="checkbox" id="user-perm-config" value="ver_configuracion"> ⚙️ Configuración / Parámetros
+                        </label>
+                        <label style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #f8fafc; cursor: pointer; grid-column: span 2;">
+                            <input type="checkbox" id="user-perm-supabase" value="ver_supabase"> ☁️ Botón Supabase Cloud (Solo Administrador)
+                        </label>
+                    </div>
+                </div>
+                <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px;">
+                    <button type="button" class="btn btn-secondary" onclick="cerrarModales()">Cancelar</button>
+                    <button type="submit" class="btn btn-primary">Guardar Usuario</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Modal: Visor y Descarga de Remito PDF -->
+    <div id="modal-remito-viewer" class="modal-overlay" style="display: none;">
+        <div class="modal-content modal-large" style="background: #1e293b;">
+            <div class="modal-header">
+                <h4 id="modal-remito-title"><i class="fas fa-file-invoice"></i> Remito NO Oficial</h4>
+                <div style="display: flex; gap: 8px;">
+                    <button class="btn btn-success btn-sm" onclick="descargarRemitoPDF()">
+                        <i class="fas fa-download"></i> Descargar PDF
+                    </button>
+                    <button class="modal-close" onclick="cerrarModales()">✕</button>
+                </div>
+            </div>
+            <div id="remito-viewer-body" style="background: #ffffff; border-radius: 6px; padding: 10px; overflow-y: auto; max-height: 75vh;"></div>
+        </div>
+    </div>
+
+    
+    <!-- Modal: Desglose de Disponibilidad en Base (Acosta vs SG) -->
+    <div id="modal-disponibles-base" class="modal-overlay" style="display: none;">
+        <div class="modal-content" style="max-width: 540px;">
+            <div class="modal-header">
+                <h4 style="display: flex; align-items: center; gap: 8px; margin: 0; color: #10b981;">
+                    <i class="fas fa-warehouse"></i> Unidades Disponibles en Base Timbúes
+                </h4>
+                <button class="modal-close" onclick="cerrarModales()">✕</button>
+            </div>
+            
+            <p style="font-size: 12.5px; color: #94a3b8; margin: 6px 0 16px 0;">
+                Desglose en tiempo real de unidades listas para entrega inmediata según titularidad:
+            </p>
+
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 16px;">
+                <!-- Tarjeta Acosta -->
+                <div style="background: rgba(2, 132, 199, 0.12); border: 1.5px solid #0284c7; border-radius: 8px; padding: 14px; text-align: center; cursor: pointer;" onclick="filtrarFlotaPorBaseYProveedor('ACOSTA SERVICIOS SRL')" title="Click para ver en Flota">
+                    <div style="font-size: 11px; font-weight: bold; color: #38bdf8; text-transform: uppercase; margin-bottom: 4px;">
+                        🔵 ACOSTA SERVICIOS
+                    </div>
+                    <div id="modal-base-count-acosta" style="font-size: 32px; font-weight: 900; color: #ffffff;">0</div>
+                    <div style="font-size: 11px; color: #94a3b8; margin-top: 2px;">unidades disponibles</div>
+                    <button class="btn btn-primary btn-sm" style="margin-top: 8px; font-size: 10.5px; width: 100%;">
+                        Ver unidades
+                    </button>
+                </div>
+
+                <!-- Tarjeta SG Montajes -->
+                <div style="background: rgba(245, 158, 11, 0.12); border: 1.5px solid #f59e0b; border-radius: 8px; padding: 14px; text-align: center; cursor: pointer;" onclick="filtrarFlotaPorBaseYProveedor('SG MONTAJES SRL')" title="Click para ver en Flota">
+                    <div style="font-size: 11px; font-weight: bold; color: #f59e0b; text-transform: uppercase; margin-bottom: 4px;">
+                        ⚙️ SG MONTAJES
+                    </div>
+                    <div id="modal-base-count-sg" style="font-size: 32px; font-weight: 900; color: #ffffff;">0</div>
+                    <div style="font-size: 11px; color: #94a3b8; margin-top: 2px;">unidades disponibles</div>
+                    <button class="btn btn-warning btn-sm" style="margin-top: 8px; font-size: 10.5px; width: 100%;">
+                        Ver unidades
+                    </button>
+                </div>
+            </div>
+
+            <!-- Lista rápida de unidades en base -->
+            <div style="background: rgba(15, 23, 42, 0.6); border: 1px solid rgba(255,255,255,0.08); border-radius: 8px; padding: 10px; max-height: 220px; overflow-y: auto;">
+                <div style="font-size: 11.5px; font-weight: 700; color: #cbd5e1; margin-bottom: 8px;">
+                    Detalle de Contenedores en Base:
+                </div>
+                <div id="modal-base-list-items" style="display: flex; flex-direction: column; gap: 6px;"></div>
+            </div>
+
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 16px;">
+                <button class="btn btn-secondary" onclick="cerrarModales()">Cerrar</button>
+                <button class="btn btn-success" onclick="switchView('flota'); setFilterEstado('empresa'); cerrarModales();">
+                    <i class="fas fa-list"></i> Ver todos en tabla de Flota
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Confirmación de Tarea Mantenimiento / Taller -->
+    <div id="modal-confirmar-tarea" class="modal-overlay" style="display: none; z-index: 100010;">
+        <div class="modal-content" style="max-width: 440px; text-align: center; padding: 24px 20px; border: 1.5px solid rgba(56, 189, 248, 0.4); box-shadow: 0 10px 30px rgba(0,0,0,0.8);">
+            <div style="width: 52px; height: 52px; border-radius: 50%; background: rgba(16, 185, 129, 0.15); border: 2px solid #10b981; color: #10b981; font-size: 24px; display: flex; align-items: center; justify-content: center; margin: 0 auto 12px;">
+                <i class="fas fa-question"></i>
+            </div>
+            <h4 style="margin: 0 0 10px; font-size: 17px; color: #ffffff; font-weight: 800;">¿Confirmar Acción?</h4>
+            <div id="modal-confirmar-tarea-texto" style="font-size: 13.5px; color: #cbd5e1; margin: 0 0 14px; line-height: 1.5;">
+                ¿Está seguro que desea dar por finalizada esta tarea?
+            </div>
+            <div id="modal-confirmar-tarea-alerta" style="display: none; background: rgba(245, 158, 11, 0.15); border: 1px solid rgba(245, 158, 11, 0.4); border-radius: 6px; padding: 8px 12px; margin-bottom: 16px; font-size: 12px; color: #fbbf24; text-align: left;">
+                <i class="fas fa-info-circle"></i> Esta es la última tarea pendiente. La unidad pasará automáticamente a <strong>Disponible en Base</strong>.
+            </div>
+            <div style="display: flex; justify-content: center; gap: 12px;">
+                <button type="button" class="btn btn-secondary" onclick="cerrarModalConfirmarTarea()" style="min-width: 110px; padding: 8px 16px;">
+                    Cancelar
+                </button>
+                <button type="button" id="btn-modal-confirmar-accion" class="btn btn-success" style="min-width: 140px; padding: 8px 16px; font-weight: bold; box-shadow: 0 4px 12px rgba(16, 185, 129, 0.35);">
+                    <i class="fas fa-check"></i> Sí, Confirmar
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal: Registrar Movimiento de Salida / Entrada -->
+    <div id="modal-registro-movimiento" class="modal-overlay" style="display: none; z-index: 100005;">
+        <div class="modal-content" style="max-width: 580px;">
+            <div class="modal-header">
+                <h4 id="modal-movimiento-title">
+                    <i class="fas fa-exchange-alt" style="color: var(--warning);"></i> Registrar Movimiento (Salida / Entrada)
+                </h4>
+                <button class="modal-close" onclick="cerrarModales()">✕</button>
+            </div>
+            <form onsubmit="guardarNuevoMovimientoForm(event)">
+                <input type="hidden" id="mov-form-id">
+
+                <!-- Tipo de Movimiento -->
+                <div class="form-group">
+                    <label style="font-weight: 700; color: #38bdf8;"><i class="fas fa-arrows-split-up-and-left"></i> Tipo de Movimiento</label>
+                    <select id="mov-form-tipo" onchange="alCambiarTipoMovimiento(this.value)" style="font-weight: bold;">
+                        <option value="salida">🚚 Salida de Contenedor (A Obra / Cliente)</option>
+                        <option value="entrada">📥 Entrada de Contenedor (Reingreso a Base Timbúes)</option>
+                    </select>
+                </div>
+
+                <!-- Selección de Contenedor y Proveedor -->
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                    <div class="form-group">
+                        <label><i class="fas fa-box"></i> Contenedor *</label>
+                        <select id="mov-form-code" onchange="alCambiarContenedorEnMovimiento(this.value)" required>
+                            <!-- Inyectado dinámicamente -->
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label><i class="fas fa-building"></i> Proveedor *</label>
+                        <select id="mov-form-proveedor" required>
+                            <option value="ACOSTA SERVICIOS SRL">🔵 Acosta Servicios SRL</option>
+                            <option value="SG Montajes">⚙️ SG Montajes</option>
+                        </select>
+                    </div>
+                </div>
+
+                <!-- Cliente y Obra / Destino -->
+                <div class="form-group">
+                    <label><i class="fas fa-user-tie"></i> Cliente / Empresa Contratista</label>
+                    <input type="text" id="mov-form-cliente" placeholder="Ej: Techint, YPF, Pampa Energía...">
+                </div>
+
+                <div class="form-group">
+                    <label><i class="fas fa-map-marker-alt"></i> Obra / Destino / Ubicación</label>
+                    <input type="text" id="mov-form-ubicacion" placeholder="Ej: Planta Timbúes — Sector Obra...">
+                </div>
+
+                <!-- Fechas: Salida y Entrada -->
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                    <div class="form-group">
+                        <label id="lbl-mov-fecha-salida"><i class="fas fa-calendar-minus"></i> Fecha de Salida *</label>
+                        <input type="date" id="mov-form-fecha-salida" required>
+                    </div>
+                    <div class="form-group">
+                        <label id="lbl-mov-fecha-entrada"><i class="fas fa-calendar-plus"></i> Fecha de Entrada (Reingreso)</label>
+                        <input type="date" id="mov-form-fecha-entrada" placeholder="Dejar vacío si aún está en obra">
+                        <small style="font-size: 10.5px; color: #94a3b8;">Completar si ya retornó a base</small>
+                    </div>
+                </div>
+
+                <!-- Traslado Adicional -->
+                <div style="background: rgba(30, 41, 59, 0.5); border: 1px solid rgba(56, 189, 248, 0.2); border-radius: 8px; padding: 10px; margin-bottom: 12px;">
+                    <div class="form-group" style="margin-bottom: 8px;">
+                        <label style="font-weight: 700; color: #fbbf24;"><i class="fas fa-truck"></i> ¿Traslado Adicional?</label>
+                        <select id="mov-form-traslado" onchange="onMovimientoTrasladoChange(this.value)" style="border-color: rgba(243, 178, 41, 0.4);">
+                            <option value="no">No</option>
+                            <option value="si">Sí (Con servicio de traslado)</option>
+                        </select>
+                    </div>
+                    <div id="mov-form-traslado-detalle" style="display: none; grid-template-columns: 1fr 1fr; gap: 10px;">
+                        <div class="form-group" style="margin-bottom: 0;">
+                            <label style="font-size: 11.5px; color: #38bdf8;">Costo Traslado ($)</label>
+                            <input type="number" id="mov-form-traslado-monto" placeholder="Ej: 85000" min="0">
+                        </div>
+                        <div class="form-group" style="margin-bottom: 0;">
+                            <label style="font-size: 11.5px; color: #38bdf8;">Horas para cargar (hs)</label>
+                            <input type="number" id="mov-form-traslado-horas" placeholder="Ej: 4" min="0" step="0.5">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Observaciones / Chofer -->
+                <div class="form-group">
+                    <label><i class="fas fa-comment-dots"></i> Chofer / Remito / Observaciones</label>
+                    <textarea id="mov-form-obs" rows="2" placeholder="Datos del camión, chofer, remito o estado en que se entrega/recibe..." style="resize: vertical;"></textarea>
+                </div>
+
+                <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px;">
+                    <button type="button" class="btn btn-secondary" onclick="cerrarModales()">Cancelar</button>
+                    <button type="submit" class="btn btn-primary" style="font-weight: bold;">
+                        <i class="fas fa-save"></i> Guardar Movimiento
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ================= SISTEMA DE LLAMADAS EN VIVO (WEBRTC) ================= -->
+    <!-- Modal: Llamada Entrante -->
+    <div id="modal-incoming-call" class="modal-overlay" style="display: none; z-index: 9999999;">
+        <div class="modal-content" style="max-width: 380px; text-align: center; padding: 24px; border: 2px solid #10b981; box-shadow: 0 0 30px rgba(16, 185, 129, 0.4);">
+            <div style="width: 64px; height: 64px; border-radius: 50%; background: rgba(16, 185, 129, 0.2); border: 2px solid #10b981; margin: 0 auto 14px auto; display: flex; align-items: center; justify-content: center; font-size: 26px; color: #10b981;">
+                <i class="fas fa-phone-volume fa-shake"></i>
+            </div>
+            <h3 style="margin: 0 0 6px 0; color: #ffffff; font-size: 18px;">Llamada de Base en Vivo</h3>
+            <p style="color: #94a3b8; font-size: 13px; margin-bottom: 20px;">
+                <strong id="incoming-caller-name" style="color: #38bdf8; font-size: 15px;">Operador</strong> se está comunicando por voz.
+            </p>
+            <div style="display: flex; justify-content: center; gap: 14px;">
+                <button type="button" class="btn btn-danger" onclick="rechazarLlamadaEntrante()" style="padding: 10px 20px; font-weight: bold; display: flex; align-items: center; gap: 6px;">
+                    <i class="fas fa-phone-slash"></i> Rechazar
+                </button>
+                <button type="button" class="btn btn-success" onclick="atenderLlamadaEntrante()" style="padding: 10px 24px; font-weight: bold; display: flex; align-items: center; gap: 6px; box-shadow: 0 0 15px rgba(16, 185, 129, 0.5);">
+                    <i class="fas fa-phone"></i> Atender
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal: Llamando (Saliente) -->
+    <div id="modal-outgoing-call" class="modal-overlay" style="display: none; z-index: 9999999;">
+        <div class="modal-content" style="max-width: 360px; text-align: center; padding: 24px; border: 1px solid #38bdf8;">
+            <div style="width: 64px; height: 64px; border-radius: 50%; background: rgba(56, 189, 248, 0.2); border: 2px solid #38bdf8; margin: 0 auto 14px auto; display: flex; align-items: center; justify-content: center; font-size: 26px; color: #38bdf8;">
+                <i class="fas fa-satellite-dish fa-spin"></i>
+            </div>
+            <h3 style="margin: 0 0 6px 0; color: #ffffff; font-size: 17px;">Llamando a Operador...</h3>
+            <p style="color: #94a3b8; font-size: 13px; margin-bottom: 20px;">
+                Conectando con <strong id="outgoing-target-name" style="color: #38bdf8;">Operador</strong>
+            </p>
+            <button type="button" class="btn btn-danger btn-sm" onclick="cancelarLlamadaSaliente()" style="padding: 8px 18px; font-weight: bold;">
+                <i class="fas fa-phone-slash"></i> Cancelar
+            </button>
+        </div>
+    </div>
+
+    <!-- Widget Flotante de Llamada Activa (Minimizada durante el trabajo) -->
+    <div id="active-call-floating-bar" style="display: none;">
+        <div style="display: flex; align-items: center; gap: 8px;">
+            <span class="rec-pulse-dot" style="background: #10b981; box-shadow: 0 0 8px #10b981;"></span>
+            <div>
+                <div style="font-size: 12px; font-weight: bold; color: #ffffff;">En llamada con <span id="call-active-peer-name" style="color: #38bdf8;">Operador</span></div>
+                <div id="call-duration-timer" style="font-size: 11px; color: #94a3b8; font-family: monospace;">00:00</div>
+            </div>
+        </div>
+        <div style="display: flex; align-items: center; gap: 8px; margin-left: 10px;">
+            <button type="button" id="btn-call-mute" class="btn btn-secondary btn-sm" onclick="toggleMuteCallMic()" style="padding: 4px 8px; font-size: 11px;" title="Silenciar micrófono">
+                <i class="fas fa-microphone"></i>
+            </button>
+            <button type="button" class="btn btn-danger btn-sm" onclick="finalizarLlamadaActiva()" style="padding: 4px 10px; font-size: 11px; font-weight: bold;" title="Cortar comunicación">
+                <i class="fas fa-phone-slash"></i> Cortar
+            </button>
+        </div>
+    </div>
+
+    <!-- Elemento Audio para transmisión WebRTC (posicionado fuera de pantalla sin display:none para permitir render de coreaudio en macOS Safari) -->
+    <audio id="remote-call-audio" autoplay playsinline style="position: fixed; top: -100px; left: -100px; width: 1px; height: 1px; opacity: 0.001; pointer-events: none; z-index: -999;"></audio>
+    <script src="contenedores_db.js?v=205"></script>
+    <script src="supabase_config.js?v=205"></script>
+    <script src="logo_base64.js?v=205"></script>
+    <script src="remitos_generator.js?v=205"></script>
+    <script src="app.js?v=206"></script>
+</body>
+</html>
